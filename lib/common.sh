@@ -9,7 +9,7 @@
 # lint pass over the library alone cannot see them being used.
 # shellcheck disable=SC2034
 
-CODEX_ACCOUNTS_VERSION="0.1.3"
+CODEX_ACCOUNTS_VERSION="0.1.4"
 
 # The live Codex state directory. Respects a CODEX_HOME the user already exports,
 # so codex-switch operates on the home Codex actually reads.
@@ -38,6 +38,35 @@ fi
 info() { printf '%s\n' "$*"; }
 warn() { printf '%swarning:%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
 die()  { printf '%serror:%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# Version
+# ---------------------------------------------------------------------------
+
+# Report our version, then the Codex it is driving.
+#
+# Codex's version matters: what these tools do depends on how Codex stores and
+# rotates credentials, which was verified against a specific release. Anyone
+# reporting a problem needs both numbers, so neither should have to be asked for.
+#
+# Our version stays on the first line, so `--version | head -1` and awk '{print $2}'
+# keep working.
+print_version() {
+  printf '%s %s\n' "$1" "$CODEX_ACCOUNTS_VERSION"
+
+  if ! command -v codex >/dev/null 2>&1; then
+    printf 'codex not installed\n'
+    return 0
+  fi
+
+  # `codex --version` prints "codex-cli X.Y.Z"; report just the number.
+  _pv_raw=$(codex --version 2>/dev/null | head -1) || _pv_raw=""
+  if [ -n "$_pv_raw" ]; then
+    printf 'codex %s\n' "${_pv_raw##* }"
+  else
+    printf 'codex version unknown\n'
+  fi
+}
 
 # ---------------------------------------------------------------------------
 # Paths

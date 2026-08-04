@@ -297,3 +297,59 @@ work" ]
   "
   [[ "$output" == *"--version"* ]]
 }
+
+# --- --version also reports the Codex being driven ------------------------
+#
+# What these tools do depends on how Codex stores and rotates credentials, so a
+# bug report needs both numbers without anyone having to ask.
+
+@test "--version reports the codex version too" {
+  cat > "$BATS_TEST_TMPDIR/stub-bin/codex" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = "--version" ] && { echo "codex-cli 9.9.9"; exit 0; }
+exit 0
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/stub-bin/codex"
+
+  for c in codex-accounts codex-switch codex-run; do
+    run "$REPO_ROOT/bin/$c" --version
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"$c"* ]]
+    [[ "$output" == *"codex 9.9.9"* ]] || { echo "$c did not report codex: $output"; false; }
+    # The prefix codex prints must not leak through.
+    [[ "$output" != *"codex-cli"* ]]
+  done
+}
+
+@test "our version stays on the first line, for scripts" {
+  cat > "$BATS_TEST_TMPDIR/stub-bin/codex" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = "--version" ] && { echo "codex-cli 9.9.9"; exit 0; }
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/stub-bin/codex"
+
+  run "$REPO_ROOT/bin/codex-switch" --version
+  first=$(printf '%s\n' "$output" | head -1)
+  [ "$(printf '%s' "$first" | awk '{print $1}')" = "codex-switch" ]
+  [ -n "$(printf '%s' "$first" | awk '{print $2}')" ]
+}
+
+@test "--version says so plainly when codex is absent" {
+  remove_codex_stub
+  run env PATH="/usr/bin:/bin" "$REPO_ROOT/bin/codex-switch" --version
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codex-switch"* ]]
+  [[ "$output" == *"codex not installed"* ]]
+}
+
+@test "--version survives a codex that prints nothing" {
+  cat > "$BATS_TEST_TMPDIR/stub-bin/codex" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/stub-bin/codex"
+
+  run "$REPO_ROOT/bin/codex-switch" --version
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"version unknown"* ]]
+}

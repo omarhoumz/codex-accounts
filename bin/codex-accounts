@@ -92,7 +92,7 @@ case "$1" in
     usage
     exit 0 ;;
   --version|-V)
-    printf 'codex-accounts %s\n' "$CODEX_ACCOUNTS_VERSION"
+    print_version codex-accounts
     exit 0 ;;
   run)
     shift

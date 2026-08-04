@@ -569,7 +569,7 @@ main() {
     rm|remove|delete) cmd_rm "$@" ;;
     restore)          cmd_restore "$@" ;;
     help|-h|--help)   usage ;;
-    --version|-V)     printf 'codex-switch %s\n' "$CODEX_ACCOUNTS_VERSION" ;;
+    --version|-V)     print_version codex-switch ;;
     *)                printf '%serror:%s unknown command: %s\n\n' "$C_RED" "$C_RESET" "$cmd" >&2
                       usage >&2; exit 1 ;;
   esac

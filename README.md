@@ -217,6 +217,17 @@ Homebrew installs them automatically. From source, they come with the shell
 integration (`codex-accounts shell-init`), which puts the directory on `fpath`
 for zsh and sources the bash file.
 
+`--version` reports both numbers, since behaviour depends on how Codex stores
+credentials:
+
+```console
+$ codex-accounts --version
+codex-accounts 0.1.4
+codex 0.146.0
+```
+
+Ours stays on the first line, so `--version | head -1` keeps working for scripts.
+
 `codex-switch list --names` prints bare account names, one per line — that is
 what the completions read, and it is the supported interface for scripting. The
 decorated table from plain `list` is for humans and its columns are not a
@@ -406,7 +417,7 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 155 tests
+bats test/            # 159 tests
 shellcheck -x -P bin:.:completions bin/codex-accounts bin/codex-switch bin/codex-run \
   install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh \
   shell/codex-accounts.sh completions/codex-accounts.bash

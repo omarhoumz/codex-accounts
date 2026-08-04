@@ -139,7 +139,7 @@ main() {
     -h|--help)    usage; exit 0 ;;
     --list|-l)    cmd_list; exit 0 ;;
     --init)       shift; cmd_init "$@"; exit 0 ;;
-    --version|-V) printf 'codex-run %s\n' "$CODEX_ACCOUNTS_VERSION"; exit 0 ;;
+    --version|-V) print_version codex-run; exit 0 ;;
     -*)           die "unknown option: $1 (the account name must come first)" ;;
   esac
 
