@@ -2,6 +2,9 @@
 
 Manage multiple OpenAI Codex CLI accounts on one machine.
 
+**[omarhoumz.github.io/codex-accounts](https://omarhoumz.github.io/codex-accounts/)** —
+what it is and how to start, in one page. This file is the reference.
+
 The `codex` CLI keeps its state — credentials, sessions, history, logs — in a
 single home directory and assumes one account lives there. Two tools, two ways
 around that:
