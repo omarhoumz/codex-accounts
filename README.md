@@ -30,46 +30,88 @@ cd codex-accounts
 `./install.sh --uninstall` removes the links again. It never touches
 `~/.codex-accounts`, so saved accounts survive an uninstall.
 
-### Shell integration (recommended)
+Requires `bash` and the [Codex CLI](https://github.com/openai/codex). `jq` is
+used when present but is not required.
 
-Add one line to `~/.zshrc` or `~/.bashrc`:
+### Shell integration — optional, recommended
+
+```sh
+./install.sh --shell-init      # adds it to your shell rc file for you
+```
+
+Or add the line yourself:
 
 ```sh
 source ~/git/codex-accounts/shell/codex-accounts.sh
 # installed via brew:  source "$(brew --prefix)/opt/codex-accounts/libexec/shell/codex-accounts.sh"
 ```
 
-This wraps `codex` so that `codex login` and `codex logout` are redirected to
-`codex-switch`, with an explanation. It is the only thing that *prevents* the
-worst failure mode — see [A bare `codex login` is the
-trap](#a-bare-codex-login-is-the-trap). Everything else can only detect it after
-the damage is done.
+`--shell-init` appends a marked block to `~/.zshrc` (or `~/.bashrc`, or
+`$ZDOTDIR/.zshrc`), is idempotent, and `./install.sh --uninstall` removes it again
+without touching anything else in the file. Use `--rc FILE` to target a different
+one. It takes effect in new shells.
 
-Read-only commands are unaffected: `codex login status` still works, and every
-other subcommand passes straight through. With no account store present, the
-wrapper does nothing at all, so a machine that does not use the manager behaves
-exactly like plain Codex.
+**What it does.** Defines a `codex` shell function that intercepts exactly two
+subcommands:
 
-Requires `bash` and the [Codex CLI](https://github.com/openai/codex). `jq` is
-used when present but is not required.
+| you type | with integration | without |
+|---|---|---|
+| `codex login` | refused, pointing at `codex-switch login` / `relogin` | runs — and can overwrite a stored account |
+| `codex logout` | refused, pointing at `codex-switch relogin` / `restore` | runs — clears the active account's credential |
+| `codex login status` | passes through | passes through |
+| `codex exec`, `codex resume`, everything else | passes through | passes through |
+
+Nothing else changes. With no account store present the wrapper does nothing at
+all, so a machine that does not use the manager behaves exactly like plain Codex.
+To override it deliberately: `command codex login`.
+
+**It is genuinely optional.** Everything works without it. The two layers differ
+only in *when* they act:
+
+- **Without it — detection.** A bare `codex login` still overwrites the active
+  account's stored credential. The tools notice before Codex is ever launched and
+  refuse with the fix (`codex-switch repair` / `relogin`). Recoverable, but you
+  have lost a credential and must sign in again.
+- **With it — prevention.** The login never happens, so nothing is overwritten
+  and nothing needs repairing.
+
+**Consequences of skipping it**, concretely: one mistyped `codex login` while an
+account is active breaks two accounts at once — the active one gets the wrong
+credential written into it, and the account you signed in as has its stored token
+invalidated server-side. Both need `codex-switch relogin`, which means two browser
+sign-ins. The mechanism is [A bare `codex login` is the
+trap](#a-bare-codex-login-is-the-trap).
+
+**Consequences of using it:** `codex login` and `codex logout` stop working as
+muscle memory in configured shells, and you get a message telling you what to run
+instead. If you script around `codex login`, use `command codex login` to bypass
+the function.
+
+The wrapper only exists in shells that sourced it — scripts, cron jobs and fresh
+terminals are still covered by detection alone. That is why both layers exist.
 
 ## Setup
 
-Sign in to each account, one command each:
+The whole thing, from nothing:
 
 ```sh
-codex-switch login personal
-codex-switch login work        # sign out of ChatGPT in your browser first
+brew install codex                              # if you do not have it yet
+brew install omarhoumz/tap/codex-accounts
+codex-switch login personal                     # browser sign-in
+codex-switch login work                         # sign out of ChatGPT in the browser first
 codex-switch use personal
 ```
 
-`login` signs in with `CODEX_HOME` pointed at the account's own directory, so
-each credential is written where it will live.
+That is it. `login` signs in with `CODEX_HOME` pointed at the account's own
+directory, so each credential is written where it will live — you never run
+`codex login` yourself, and never move files by hand.
 
 > **Do not use `codex logout && codex login` to add an account.** A login in the
 > shared `~/.codex` invalidates the stored copy of whichever account it replaces —
 > see [Rotation](#rotation-the-thing-that-bites) below. `codex-switch login` exists
-> to avoid it.
+> to avoid it, and the optional [shell
+> integration](#shell-integration--optional-recommended) stops you doing it by
+> accident.
 
 Signing out of ChatGPT in the browser between logins matters: otherwise the
 second login silently re-authorizes the *same* account into a second directory,
@@ -280,7 +322,7 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 91 tests
+bats test/            # 102 tests
 shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh \
   test/clean-env.sh shell/codex-accounts.sh
 ./test/clean-env.sh   # end-user simulation in a Docker container

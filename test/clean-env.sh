@@ -96,12 +96,28 @@ codex-run personal 2>&1 | grep -q "not installed" || { echo "FAIL: unclear error
 echo "ok: clear error, no stack trace"
 
 echo
+echo "--- shell integration roundtrip ---"
+printf '# existing config\nexport EDITOR=vi\n' > /home/tester/.bashrc
+./install.sh --shell-init >/dev/null
+grep -q "codex-accounts" /home/tester/.bashrc || { echo "FAIL: not added"; exit 1; }
+grep -q "export EDITOR=vi" /home/tester/.bashrc || { echo "FAIL: clobbered rc"; exit 1; }
+bash -n /home/tester/.bashrc || { echo "FAIL: rc is not valid shell"; exit 1; }
+# the wrapper must actually intercept once sourced
+out=$(bash -c 'set +e; . /home/tester/.bashrc; codex login' 2>&1 || true)
+case "$out" in
+  *"managed by codex-accounts"*) echo "ok: wrapper intercepts codex login" ;;
+  *) echo "FAIL: wrapper did not intercept: $out"; exit 1 ;;
+esac
+
+echo
 echo "--- uninstall leaves nothing behind but keeps accounts ---"
 ./install.sh --uninstall
 test ! -e /home/tester/.local/bin/codex-switch || { echo "FAIL: link remains"; exit 1; }
 test ! -e /home/tester/.local/bin/codex-run || { echo "FAIL: link remains"; exit 1; }
 test -f /home/tester/.codex-accounts/personal/auth.json || { echo "FAIL: accounts destroyed"; exit 1; }
-echo "ok: links gone, accounts intact"
+grep -q "codex-accounts" /home/tester/.bashrc && { echo "FAIL: rc block remains"; exit 1; }
+grep -q "export EDITOR=vi" /home/tester/.bashrc || { echo "FAIL: rc cleanup ate other lines"; exit 1; }
+echo "ok: links gone, rc cleaned, accounts intact"
 
 echo
 echo "=== ALL CLEAN-ENV CHECKS PASSED ==="
