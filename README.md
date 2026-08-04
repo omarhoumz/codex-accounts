@@ -317,6 +317,48 @@ re-tighten it to `0600` on every write, and keep the store at `0700`.
 Design notes and the measurements behind these choices are in
 [`documentation/design.md`](documentation/design.md).
 
+## Troubleshooting `codex_apps` MCP failures
+
+`codex_apps` is a remote MCP server that authenticates with your account token, so
+it is the first thing to break — and it fails in two ways that look similar but
+have nothing to do with each other.
+
+**Credential — a stale token.** Named `token_invalidated`:
+
+```
+MCP client for `codex_apps` failed to start: HTTP 401
+{ "code": "token_invalidated", "message": "Your authentication token has been invalidated." }
+⚠ MCP startup incomplete (failed: codex_apps)
+```
+
+A later login for that account invalidated this copy. Persistent — it will fail
+every time until you sign in again:
+
+```sh
+codex-switch check personal --deep    # confirms Codex rejects it
+codex-switch relogin personal
+```
+
+**Network — a stalled connection.** No 401, no error code:
+
+```
+MCP startup interrupted. The following servers were not initialized:
+  codex_apps
+```
+
+Transient. Your credential is fine; the connection to the connector endpoint
+stalled. Confirm and move on:
+
+```sh
+CODEX_HOME=~/.codex-accounts/personal codex doctor | grep -iE 'websocket|auth '
+```
+
+`auth ✓` with `websocket ✗` is the network case — check VPN, proxy, firewall and
+DNS. A retry usually succeeds. `codex-switch check <name> --deep` passing while
+Codex still complains is the same signal.
+
+The short version: **`token_invalidated` means relogin; anything else means retry.**
+
 ## Safety
 
 - Never switches while `codex` is running — it would rewrite `auth.json` on
