@@ -236,8 +236,17 @@ health_explain() {
 # every write rather than trusting it to have been done once at save time.
 # ---------------------------------------------------------------------------
 
-harden_file() { [ -f "$1" ] && chmod 600 "$1" 2>/dev/null || true; }
-harden_dir()  { [ -d "$1" ] && chmod 700 "$1" 2>/dev/null || true; }
+# Both are best-effort: a store on a filesystem without POSIX permissions (a
+# mounted volume, some containers) should not abort the whole operation.
+harden_file() {
+  [ -f "$1" ] || return 0
+  chmod 600 "$1" 2>/dev/null || true
+}
+
+harden_dir() {
+  [ -d "$1" ] || return 0
+  chmod 700 "$1" 2>/dev/null || true
+}
 
 ensure_store() {
   if [ ! -d "$CODEX_ACCOUNTS_DIR" ]; then
