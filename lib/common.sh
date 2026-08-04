@@ -89,7 +89,7 @@ require_account() {
   if [ -n "$(list_accounts)" ]; then
     printf 'known accounts: %s\n' "$(list_accounts | tr '\n' ' ')" >&2
   else
-    printf "no accounts saved yet - run 'codex-switch save <name>'\n" >&2
+    printf "no accounts saved yet - run 'codex-switch login <name>'\n" >&2
   fi
   exit 1
 }
@@ -400,6 +400,94 @@ backup_live_auth() {
   _bl_stamp=$(date +%Y%m%d-%H%M%S)
   cp -p "$CODEX_LIVE_AUTH" "$CODEX_LIVE_AUTH.$_bl_stamp.bak" || die "backup failed"
   harden_file "$CODEX_LIVE_AUTH.$_bl_stamp.bak"
+}
+
+# ---------------------------------------------------------------------------
+# Shell integration
+#
+# Lives here rather than in install.sh so it works the same however the tools
+# were installed. Homebrew formulae are forbidden from writing outside their own
+# prefix, so `brew install` can only print a caveat - it can never edit a shell
+# rc file. Putting the logic in codex-switch means brew users and from-source
+# users run the identical command.
+# ---------------------------------------------------------------------------
+
+# Marker-delimited so the block can be removed again exactly, leaving whatever
+# else the user keeps in the file untouched.
+CODEX_RC_MARK_START="# >>> codex-accounts >>>"
+CODEX_RC_MARK_END="# <<< codex-accounts <<<"
+
+# The snippet ships next to bin/, in both layouts:
+#   repo:  <repo>/bin/codex-switch      -> <repo>/shell/codex-accounts.sh
+#   brew:  libexec/tools/codex-switch   -> libexec/shell/codex-accounts.sh
+shell_snippet_path() {
+  printf '%s\n' "$CODEX_ACCOUNTS_ROOT/shell/codex-accounts.sh"
+}
+
+# Which rc file to edit, inferred from the login shell.
+default_rcfile() {
+  case "${SHELL##*/}" in
+    zsh)  printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash) printf '%s\n' "$HOME/.bashrc" ;;
+    *)    printf '%s\n' "$HOME/.profile" ;;
+  esac
+}
+
+rc_has_integration() {
+  [ -f "$1" ] || return 1
+  grep -qF "$CODEX_RC_MARK_START" "$1"
+}
+
+rc_add_integration() {
+  _rai_rc="$1"
+  _rai_snippet=$(shell_snippet_path)
+
+  [ -f "$_rai_snippet" ] || die "cannot find the shell snippet at $_rai_snippet"
+
+  if rc_has_integration "$_rai_rc"; then
+    info "shell integration already present in $_rai_rc"
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$_rai_rc")" || die "cannot create $(dirname "$_rai_rc")"
+  {
+    printf '\n%s\n' "$CODEX_RC_MARK_START"
+    # Backticks are literal prose in the comment being written, not substitution.
+    # shellcheck disable=SC2016
+    printf '# Intercepts `codex login`/`logout` so they cannot overwrite a stored\n'
+    printf '# account. Remove with: codex-switch shell-init --remove\n'
+    printf 'source "%s"\n' "$_rai_snippet"
+    printf '%s\n' "$CODEX_RC_MARK_END"
+  } >> "$_rai_rc" || die "cannot write $_rai_rc"
+
+  info "${C_GREEN}added${C_RESET} shell integration to $_rai_rc"
+  info "${C_DIM}active in new shells; for this one:  source $_rai_rc${C_RESET}"
+}
+
+rc_remove_integration() {
+  _rri_rc="$1"
+  if ! rc_has_integration "$_rri_rc"; then
+    info "no shell integration in $_rri_rc"
+    return 0
+  fi
+
+  # No `sed -i`: the flag differs between GNU and BSD. Rewrite via a temp file.
+  #
+  # Blank lines are buffered and emitted only once a non-blank line follows, which
+  # drops the separator written before the block. Without that, an add/remove
+  # cycle leaves a blank line behind and repeating it grows the file.
+  _rri_tmp="$_rri_rc.codex-accounts.tmp"
+  awk -v s="$CODEX_RC_MARK_START" -v e="$CODEX_RC_MARK_END" '
+    $0 == s { skip = 1 }
+    !skip {
+      if ($0 == "") { blanks++ }
+      else { while (blanks > 0) { print ""; blanks-- }; print }
+    }
+    $0 == e { skip = 0 }
+  ' "$_rri_rc" > "$_rri_tmp" || die "cannot rewrite $_rri_rc"
+  mv "$_rri_tmp" "$_rri_rc" || die "cannot replace $_rri_rc"
+
+  info "${C_GREEN}removed${C_RESET} shell integration from $_rri_rc"
 }
 
 # ---------------------------------------------------------------------------

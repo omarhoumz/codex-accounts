@@ -25,6 +25,9 @@ while [ -L "$self" ]; do
   esac
 done
 here="$(cd "$(dirname "$self")" && pwd -P)"
+# Parent of bin/. The lib/ and shell/ directories sit beside it in both the
+# repo layout and the Homebrew libexec layout.
+CODEX_ACCOUNTS_ROOT="$(cd "$here/.." && pwd -P)"
 
 # shellcheck source=../lib/common.sh
 . "$here/../lib/common.sh"
@@ -45,6 +48,7 @@ ${C_BOLD}COMMANDS${C_RESET}
   which                   Print the active account name
   check <name> [--deep]   Health-check one account (--deep asks Codex itself)
   repair [--yes]          Re-file credentials that ended up under the wrong account
+  shell-init [--remove]   Add (or remove) the shell integration in your shell rc
   rm <name> [--yes]       Delete a saved account
   restore                 Restore the original auth.json from its backup
   help                    Show this help
@@ -59,6 +63,9 @@ ${C_BOLD}GETTING STARTED${C_RESET}
   codex-switch login personal   # sign in, straight into its own home
   codex-switch login work       # sign out of ChatGPT in the browser first
   codex-switch use personal
+
+  Recommended, guards against a bare 'codex login':
+    codex-switch shell-init
 
   Do NOT use 'codex logout && codex login' to add an account. A login in the
   shared home invalidates the stored copy of whichever account it replaces.
@@ -90,7 +97,7 @@ cmd_save() {
   validate_name "$name"
 
   [ -e "$CODEX_LIVE_AUTH" ] || die "not signed in - no $CODEX_LIVE_AUTH
-  run 'codex login' first, then save the result under a name"
+  to add an account, prefer:  codex-switch login $name"
 
   # If the live auth.json still links into the store, we would be copying some
   # other account's credential under a new name - almost never the intent.
@@ -101,7 +108,7 @@ cmd_save() {
   if active=$(linked_account) && [ "$active" != "$name" ] && [ "$force" -eq 0 ]; then
     die "the live credential belongs to account '$active', not '$name'
   saving now would copy '$active' credential into '$name'
-  to add a genuinely different account:  codex logout && codex login
+  to add a genuinely different account:  codex-switch login $name
   to copy '$active' anyway:              codex-switch save $name --force"
   fi
 
@@ -197,7 +204,7 @@ cmd_use() {
 
   status=$(health_status "$(account_auth "$name")") || {
     [ "$force" -eq 1 ] || die "'$name' has an unhealthy credential: $(health_explain "$status")
-  fix it with:  CODEX_HOME=$(account_dir "$name") codex login
+  fix it with:  codex-switch relogin $name
   or switch anyway with --force"
     warn "activating an unhealthy account: $(health_explain "$status")"
   }
@@ -291,6 +298,36 @@ cmd_relogin() {
 }
 
 # --------------------------------------------------------------------------
+# shell-init - add or remove the shell integration
+#
+# Lives in the tool rather than install.sh so it works the same whichever way
+# the tools were installed. A Homebrew formula may not write outside its own
+# prefix, so `brew install` can only print a caveat pointing here.
+# --------------------------------------------------------------------------
+
+cmd_shell_init() {
+  rcfile=""; remove=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --remove)  remove=1 ;;
+      --rc)      shift; [ $# -gt 0 ] || die "--rc needs a file"; rcfile="$1" ;;
+      --rc=*)    rcfile="${1#--rc=}" ;;
+      --print)   shell_snippet_path; return 0 ;;
+      *)         die "unknown option for shell-init: $1" ;;
+    esac
+    shift
+  done
+
+  [ -n "$rcfile" ] || rcfile=$(default_rcfile)
+
+  if [ "$remove" -eq 1 ]; then
+    rc_remove_integration "$rcfile"
+  else
+    rc_add_integration "$rcfile"
+  fi
+}
+
+# --------------------------------------------------------------------------
 # repair - re-file credentials that ended up under the wrong account
 # --------------------------------------------------------------------------
 
@@ -373,7 +410,7 @@ cmd_list() {
   accounts=$(list_accounts)
   [ -n "$accounts" ] || {
     info "no accounts saved yet"
-    info "${C_DIM}sign in with 'codex login', then run 'codex-switch save <name>'${C_RESET}"
+    info "${C_DIM}sign in with 'codex-switch login <name>'${C_RESET}"
     return 0
   }
 
@@ -506,6 +543,7 @@ main() {
     login)            cmd_login "$@" ;;
     relogin)          cmd_relogin "$@" ;;
     repair)           cmd_repair "$@" ;;
+    shell-init)       cmd_shell_init "$@" ;;
     use|switch)       cmd_use "$@" ;;
     list|ls)          cmd_list "$@" ;;
     which|current)    cmd_which "$@" ;;

@@ -99,3 +99,62 @@ setup() {
   [ "$status" -eq 0 ]
   grep -q "shell/codex-accounts.sh" "$fresh"
 }
+
+# --- the same thing via the tool, which is what brew users run ------------
+#
+# Homebrew may not edit dotfiles, so `brew install` can only print a caveat
+# pointing at `codex-switch shell-init`. That path must work identically.
+
+@test "codex-switch shell-init adds the block" {
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  [ "$status" -eq 0 ]
+  grep -q ">>> codex-accounts >>>" "$RC"
+  grep -q "shell/codex-accounts.sh" "$RC"
+}
+
+@test "codex-switch shell-init --remove takes it out" {
+  "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC" --remove
+  [ "$status" -eq 0 ]
+  ! grep -q "codex-accounts" "$RC"
+  grep -q "export EDITOR=vim" "$RC"
+}
+
+@test "codex-switch shell-init is idempotent" {
+  "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  [[ "$output" == *"already present"* ]]
+  [ "$(grep -c ">>> codex-accounts >>>" "$RC")" -eq 1 ]
+}
+
+@test "codex-switch shell-init --print reports the snippet path" {
+  run "$REPO_ROOT/bin/codex-switch" shell-init --print
+  [ "$status" -eq 0 ]
+  [ -f "$output" ]
+  case "$output" in */shell/codex-accounts.sh) ;; *) false ;; esac
+}
+
+@test "shell-init --remove on a clean rc is harmless" {
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC" --remove
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no shell integration"* ]]
+}
+
+@test "install.sh --shell-init and the tool produce the same block" {
+  # One implementation, two entry points: install.sh delegates to the tool.
+  "$INSTALL" --prefix "$PREFIX" --rc "$RC" --shell-init
+  viaInstall=$(grep -c "" "$RC")
+  "$INSTALL" --prefix "$PREFIX" --rc "$RC" --uninstall
+  "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  viaTool=$(grep -c "" "$RC")
+  [ "$viaInstall" -eq "$viaTool" ]
+}
+
+@test "the snippet resolves through the installed symlink" {
+  # Under brew, bin/codex-switch is a symlink into libexec/tools/. The snippet
+  # must still be found beside it rather than relative to the symlink.
+  "$INSTALL" --prefix "$PREFIX"
+  run "$PREFIX/codex-switch" shell-init --print
+  [ "$status" -eq 0 ]
+  [ -f "$output" ]
+}

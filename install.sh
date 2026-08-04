@@ -17,11 +17,6 @@ TOOLS="codex-switch codex-run"
 SHELL_INIT=0
 RCFILE=""
 
-# Marker-delimited so the block can be removed again exactly, without touching
-# anything else the user keeps in their rc file.
-MARK_START="# >>> codex-accounts >>>"
-MARK_END="# <<< codex-accounts <<<"
-
 repo="$(cd "$(dirname "$0")" && pwd -P)"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -56,63 +51,6 @@ place. See "A bare codex login is the trap" in the README.
 Uninstalling removes only symlinks that point back into this repository, and
 never touches ~/.codex-accounts - your saved credentials survive it.
 EOF
-}
-
-# Which rc file to edit. Explicit --rc wins; otherwise infer from \$SHELL.
-resolve_rcfile() {
-  if [ -n "$RCFILE" ]; then
-    printf '%s\n' "$RCFILE"
-    return
-  fi
-  case "${SHELL##*/}" in
-    zsh)  printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
-    bash) printf '%s\n' "$HOME/.bashrc" ;;
-    *)    printf '%s\n' "$HOME/.profile" ;;
-  esac
-}
-
-shell_init_present() {
-  [ -f "$1" ] || return 1
-  grep -qF "$MARK_START" "$1"
-}
-
-add_shell_init() {
-  rc=$(resolve_rcfile)
-
-  if shell_init_present "$rc"; then
-    printf 'shell integration already present in %s\n' "$rc"
-    return 0
-  fi
-
-  mkdir -p "$(dirname "$rc")" || die "cannot create $(dirname "$rc")"
-  {
-    printf '\n%s\n' "$MARK_START"
-    # Backticks are literal prose in the comment we write, not substitution.
-    # shellcheck disable=SC2016
-    printf '# Intercepts `codex login`/`logout` so they cannot overwrite a stored\n'
-    printf '# account. Remove with: %s/install.sh --uninstall\n' "$repo"
-    printf 'source "%s/shell/codex-accounts.sh"\n' "$repo"
-    printf '%s\n' "$MARK_END"
-  } >> "$rc" || die "cannot write $rc"
-
-  printf '%sadded%s shell integration to %s\n' "$C_GREEN" "$C_RESET" "$rc"
-  printf '  %sactive in new shells; for this one:  source %s%s\n' "$C_DIM" "$rc" "$C_RESET"
-}
-
-remove_shell_init() {
-  rc=$(resolve_rcfile)
-  shell_init_present "$rc" || return 0
-
-  # No sed -i: the flag differs between GNU and BSD. Rewrite via a temp file.
-  tmp="$rc.codex-accounts.tmp"
-  awk -v s="$MARK_START" -v e="$MARK_END" '
-    $0 == s { skip = 1 }
-    !skip   { print }
-    $0 == e { skip = 0 }
-  ' "$rc" > "$tmp" || die "cannot rewrite $rc"
-  mv "$tmp" "$rc" || die "cannot replace $rc"
-
-  printf '%sremoved%s shell integration from %s\n' "$C_GREEN" "$C_RESET" "$rc"
 }
 
 while [ $# -gt 0 ]; do
@@ -187,13 +125,18 @@ do_install() {
   # it belongs in a file the user controls, not appended to their rc by a script.
   if [ "$SHELL_INIT" -eq 1 ]; then
     printf '\n'
-    add_shell_init
+    # Delegated, not reimplemented: `codex-switch shell-init` is what brew users
+    # run too, so there is exactly one implementation to keep correct.
+    if [ -n "$RCFILE" ]; then
+      "$repo/bin/codex-switch" shell-init --rc "$RCFILE"
+    else
+      "$repo/bin/codex-switch" shell-init
+    fi
   else
     printf '\n%sOptional but recommended%s - intercept a bare '\''codex login'\'':\n\n' \
       "$C_BOLD" "$C_RESET"
     printf '    ./install.sh --shell-init\n\n'
-    printf '  %sor add to %s yourself:  source %s/shell/codex-accounts.sh%s\n' \
-      "$C_DIM" "$(resolve_rcfile)" "$repo" "$C_RESET"
+    printf '  %sor at any time:  codex-switch shell-init%s\n' "$C_DIM" "$C_RESET"
     printf '  %swithout it the tools still refuse to launch Codex with a credential a\n' "$C_DIM"
     printf '  login has broken - they just cannot stop the login itself.%s\n' "$C_RESET"
   fi
@@ -219,7 +162,14 @@ do_uninstall() {
     esac
   done
 
-  remove_shell_init
+  # Same delegation as install: one implementation, both directions.
+  if [ -x "$repo/bin/codex-switch" ]; then
+    if [ -n "$RCFILE" ]; then
+      "$repo/bin/codex-switch" shell-init --remove --rc "$RCFILE" || true
+    else
+      "$repo/bin/codex-switch" shell-init --remove || true
+    fi
+  fi
 
   if [ "$removed" -eq 0 ]; then
     printf 'nothing to uninstall in %s\n' "$PREFIX"

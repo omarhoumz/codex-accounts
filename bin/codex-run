@@ -28,6 +28,9 @@ while [ -L "$self" ]; do
   esac
 done
 here="$(cd "$(dirname "$self")" && pwd -P)"
+# Parent of bin/. The lib/ and shell/ directories sit beside it in both the
+# repo layout and the Homebrew libexec layout.
+CODEX_ACCOUNTS_ROOT="$(cd "$here/.." && pwd -P)"
 
 # shellcheck source=../lib/common.sh
 . "$here/../lib/common.sh"
@@ -77,7 +80,7 @@ cmd_list() {
   accounts=$(list_accounts)
   [ -n "$accounts" ] || {
     info "no accounts saved yet"
-    info "${C_DIM}create one with 'codex-run --init <name>' or 'codex-switch save <name>'${C_RESET}"
+    info "${C_DIM}create one with 'codex-switch login <name>'${C_RESET}"
     return 0
   }
   echo "$accounts" | while IFS= read -r name; do

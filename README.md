@@ -35,21 +35,27 @@ used when present but is not required.
 
 ### Shell integration — optional, recommended
 
-```sh
-./install.sh --shell-init      # adds it to your shell rc file for you
-```
-
-Or add the line yourself:
+One command, however you installed:
 
 ```sh
-source ~/git/codex-accounts/shell/codex-accounts.sh
-# installed via brew:  source "$(brew --prefix)/opt/codex-accounts/libexec/shell/codex-accounts.sh"
+codex-switch shell-init            # add it
+codex-switch shell-init --remove   # take it out again
 ```
 
-`--shell-init` appends a marked block to `~/.zshrc` (or `~/.bashrc`, or
-`$ZDOTDIR/.zshrc`), is idempotent, and `./install.sh --uninstall` removes it again
-without touching anything else in the file. Use `--rc FILE` to target a different
-one. It takes effect in new shells.
+It appends a marked block to `~/.zshrc` (or `~/.bashrc`, or `$ZDOTDIR/.zshrc` —
+`--rc FILE` overrides), is idempotent, and removes cleanly without touching
+anything else in the file. Takes effect in new shells.
+
+`brew install` does **not** do this for you, and cannot: Homebrew forbids formulae
+from writing outside their own prefix, so it prints a caveat pointing at the
+command instead. From source, `./install.sh --shell-init` runs the same code — one
+implementation, two entry points.
+
+To add the line by hand instead:
+
+```sh
+source "$(codex-switch shell-init --print)"
+```
 
 **What it does.** Defines a `codex` shell function that intercepts exactly two
 subcommands:
@@ -322,7 +328,7 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 102 tests
+bats test/            # 109 tests
 shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh \
   test/clean-env.sh shell/codex-accounts.sh
 ./test/clean-env.sh   # end-user simulation in a Docker container

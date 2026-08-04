@@ -134,13 +134,18 @@ jobs:
 
             def caveats
               <<~EOS
-                Recommended - stop a bare \`codex login\` from overwriting another account:
+                Optional but recommended - stop a bare \`codex login\` from overwriting
+                another account:
 
-                  source #{libexec}/shell/codex-accounts.sh
+                  codex-switch shell-init
 
-                Add that to your ~/.zshrc or ~/.bashrc. Without it, signing in while an
-                account is active writes through the active symlink and invalidates the
-                stored credential of whichever account it replaces.
+                That adds one line to your shell rc file, and \`codex-switch shell-init
+                --remove\` takes it out again. Homebrew is not allowed to edit your
+                dotfiles, which is why this is a command rather than automatic.
+
+                Without it everything still works: the tools detect a credential that a
+                bare \`codex login\` has broken and refuse to launch Codex with it. With
+                it, that login is intercepted so nothing breaks in the first place.
               EOS
             end
 
