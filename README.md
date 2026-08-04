@@ -57,6 +57,16 @@ To add the line by hand instead:
 source "$(codex-switch shell-init --print)"
 ```
 
+If it reports your rc file is not writable, the file is owned by another user —
+usually because a shell framework was installed with `sudo`:
+
+```sh
+ls -l ~/.zshrc                  # owner is root, not you
+sudo chown "$(id -un)" ~/.zshrc
+```
+
+Or point it at a file you do own, e.g. `codex-switch shell-init --rc ~/.zprofile`.
+
 **What it does.** Defines a `codex` shell function that intercepts exactly two
 subcommands:
 
@@ -328,7 +338,7 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 109 tests
+bats test/            # 114 tests
 shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh \
   test/clean-env.sh shell/codex-accounts.sh
 ./test/clean-env.sh   # end-user simulation in a Docker container

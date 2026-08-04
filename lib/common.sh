@@ -433,6 +433,19 @@ default_rcfile() {
   esac
 }
 
+# Who owns a path. `stat` flags differ between BSD (-f %Su) and GNU (-c %U), so
+# try both and fall back to ls. Only ever used to make an error message concrete,
+# so an empty answer is survivable.
+#
+# ls is the last resort and runs on one known path; the filename never reaches
+# the field being parsed.
+# shellcheck disable=SC2012
+path_owner() {
+  stat -f '%Su' "$1" 2>/dev/null && return 0
+  stat -c '%U' "$1" 2>/dev/null && return 0
+  ls -ld "$1" 2>/dev/null | awk '{print $3; exit}'
+}
+
 rc_has_integration() {
   [ -f "$1" ] || return 1
   grep -qF "$CODEX_RC_MARK_START" "$1"
@@ -449,7 +462,33 @@ rc_add_integration() {
     return 0
   fi
 
-  mkdir -p "$(dirname "$_rai_rc")" || die "cannot create $(dirname "$_rai_rc")"
+  # Check writability before attempting the append. A bare failed redirect prints
+  # the shell's own "Permission denied" and explains nothing about the cause -
+  # which, in practice, is a dotfile left owned by root by a sudo'd installer.
+  if [ -e "$_rai_rc" ]; then
+    if [ ! -w "$_rai_rc" ]; then
+      die "cannot write $_rai_rc - it is not writable by you
+  owned by '$(path_owner "$_rai_rc")', you are '$(id -un)'
+  a shell framework installed with sudo is the usual cause
+
+  take ownership:
+    sudo chown $(id -un) $_rai_rc
+
+  or use a different file:
+    codex-switch shell-init --rc ~/.zprofile
+
+  or add this line yourself, wherever your shell reads it:
+    source \"$_rai_snippet\""
+    fi
+  else
+    _rai_dir=$(dirname "$_rai_rc")
+    mkdir -p "$_rai_dir" || die "cannot create $_rai_dir"
+    [ -w "$_rai_dir" ] || die "cannot create $_rai_rc - $_rai_dir is not writable
+  owned by '$(path_owner "$_rai_dir")', you are '$(id -un)'
+  add this line yourself instead, wherever your shell reads it:
+    source \"$_rai_snippet\""
+  fi
+
   {
     printf '\n%s\n' "$CODEX_RC_MARK_START"
     # Backticks are literal prose in the comment being written, not substitution.
@@ -470,6 +509,11 @@ rc_remove_integration() {
     info "no shell integration in $_rri_rc"
     return 0
   fi
+
+  [ -w "$_rri_rc" ] || die "cannot edit $_rri_rc - it is not writable by you
+  owned by '$(path_owner "$_rri_rc")', you are '$(id -un)'
+  take ownership with:  sudo chown $(id -un) $_rri_rc
+  or delete the block between the codex-accounts markers by hand"
 
   # No `sed -i`: the flag differs between GNU and BSD. Rewrite via a temp file.
   #

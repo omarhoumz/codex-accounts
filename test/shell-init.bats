@@ -158,3 +158,57 @@ setup() {
   [ "$status" -eq 0 ]
   [ -f "$output" ]
 }
+
+# --- unwritable rc file ---------------------------------------------------
+#
+# Seen for real: oh-my-zsh installed with sudo left ~/.zshrc owned by root, so
+# the append failed with a raw shell "Permission denied" and a vague error that
+# named no cause and no way forward.
+
+@test "an unwritable rc file fails with an actionable message" {
+  chmod 444 "$RC"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not writable by you"* ]]
+  [[ "$output" == *"sudo chown"* ]]
+  [[ "$output" == *"--rc"* ]]
+  [[ "$output" == *"shell/codex-accounts.sh"* ]]
+  # No raw redirect failure leaking through.
+  [[ "$output" != *"Permission denied"* ]]
+}
+
+@test "an unwritable rc file is left untouched" {
+  before=$(cat "$RC")
+  chmod 444 "$RC"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  chmod 644 "$RC"
+  [ "$(cat "$RC")" = "$before" ]
+}
+
+@test "--remove on an unwritable rc file explains rather than half-failing" {
+  "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  chmod 444 "$RC"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC" --remove
+  chmod 644 "$RC"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not writable by you"* ]]
+  # The block must still be intact, not partially rewritten.
+  grep -q ">>> codex-accounts >>>" "$RC"
+}
+
+@test "an unwritable parent directory is reported too" {
+  d="$BATS_TEST_TMPDIR/locked"
+  mkdir -p "$d"
+  chmod 500 "$d"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$d/.zshrc"
+  chmod 700 "$d"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not writable"* ]]
+  [[ "$output" == *"shell/codex-accounts.sh"* ]]
+}
+
+@test "the writable case still works after all that" {
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  [ "$status" -eq 0 ]
+  grep -q "shell/codex-accounts.sh" "$RC"
+}
