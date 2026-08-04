@@ -127,7 +127,11 @@ jobs:
           class CodexAccounts < Formula
             desc "Manage multiple OpenAI Codex CLI accounts"
             homepage "https://github.com/omarhoumz/codex-accounts"
-            url "https://github.com/omarhoumz/codex-accounts/archive/refs/tags/v${VERSION}.tar.gz"
+            # The release asset built by git archive, NOT GitHub's auto-generated
+            # /archive/refs/tags tarball: the sha256 below is computed from the
+            # asset, and the two differ byte for byte. Pointing at the wrong one
+            # fails every brew install with a checksum mismatch.
+            url "https://github.com/omarhoumz/codex-accounts/releases/download/v${VERSION}/codex-accounts-${VERSION}.tar.gz"
             sha256 "${SHA256}"
             license "MIT"
 
