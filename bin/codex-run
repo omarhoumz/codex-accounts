@@ -109,10 +109,22 @@ cmd_init() {
   link_shared_config "$dir"
 
   info "signing in to ${C_BOLD}$name${C_RESET} ${C_DIM}(CODEX_HOME=$dir)${C_RESET}"
+  info "${C_DIM}sign out of ChatGPT in your browser first if this is a different account${C_RESET}"
   CODEX_HOME="$dir" codex login || die "login failed - '$name' left without a credential"
 
   # Codex writes auth.json world-readable; tighten it the moment it exists.
   harden_file "$(account_auth "$name")"
+
+  # Two directories holding one ChatGPT account invalidate each other: a new
+  # login rotates the account's refresh token, killing every older copy.
+  new_id=$(auth_account_id "$(account_auth "$name")")
+  if [ -n "$new_id" ] && owner=$(account_for_id "$new_id") && [ "$owner" != "$name" ]; then
+    warn "this signed in as the same account already saved as '$owner'
+  both copies will invalidate each other - remove one:
+    codex-switch rm $name
+  then sign out of ChatGPT in your browser and retry"
+  fi
+
   info "${C_GREEN}ready${C_RESET} - run it with: codex-run $name"
 }
 

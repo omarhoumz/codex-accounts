@@ -37,6 +37,7 @@ ${C_BOLD}USAGE${C_RESET}
   codex-switch <command> [options]
 
 ${C_BOLD}COMMANDS${C_RESET}
+  login <name> [--force]  Sign in to a new account in its own home (preferred)
   save <name> [--force]   Save the currently signed-in account, then activate it
   use <name> [--force]    Make <name> the active account
   list                    List saved accounts with sign-in mode and health
@@ -53,11 +54,12 @@ ${C_BOLD}OPTIONS${C_RESET}
   -h        Show this help
 
 ${C_BOLD}GETTING STARTED${C_RESET}
-  codex login                 # sign in as your first account
-  codex-switch save personal
-  codex logout && codex login # sign in as the second
-  codex-switch save work
+  codex-switch login personal   # sign in, straight into its own home
+  codex-switch login work       # sign out of ChatGPT in the browser first
   codex-switch use personal
+
+  Do NOT use 'codex logout && codex login' to add an account. A login in the
+  shared home invalidates the stored copy of whichever account it replaces.
 
 ${C_BOLD}FILES${C_RESET}
   $CODEX_ACCOUNTS_DIR/          saved accounts
@@ -105,6 +107,18 @@ cmd_save() {
     die "account '$name' already exists - pass --force to overwrite it"
   fi
 
+  # Two directories holding one ChatGPT account is a trap: each new login
+  # invalidates the other's refresh token, so both copies eventually die. This
+  # happens when a browser is still signed in to the first account.
+  live_id=$(auth_account_id "$CODEX_LIVE_AUTH")
+  if [ -n "$live_id" ] && owner=$(account_for_id "$live_id") && [ "$owner" != "$name" ]; then
+    die "that credential is the same account already saved as '$owner'
+  saving it twice would make both copies invalid: a new login for an account
+  invalidates its previous refresh token, and only one copy can be current
+  to add a genuinely different account, sign out of ChatGPT in your browser first
+  to refresh '$owner' instead:  codex-switch save $owner --force"
+  fi
+
   status=$(health_status "$CODEX_LIVE_AUTH") || {
     [ "$force" -eq 1 ] || die "refusing to save an unhealthy credential: $(health_explain "$status")
   pass --force to save it anyway"
@@ -144,6 +158,11 @@ activate() {
   mkdir -p "$CODEX_LIVE_HOME" || die "cannot create $CODEX_LIVE_HOME"
   backup_live_auth
 
+  # Rescue whatever credential is in the shared home before overwriting it with
+  # the symlink. Order matters: backup first (so nothing is unrecoverable),
+  # adopt second (so the owning account gets the newer token), relink last.
+  adopt_live_credential
+
   ln -sfn "$dir/auth.json" "$CODEX_LIVE_AUTH" || die "cannot link $CODEX_LIVE_AUTH"
   harden_file "$dir/auth.json"
   set_current "$name"
@@ -178,7 +197,59 @@ cmd_use() {
     warn "activating an unhealthy account: $(health_explain "$status")"
   }
 
+  warn_if_superseded "$name"
   activate "$name"
+}
+
+# --------------------------------------------------------------------------
+# login
+#
+# Signs in with CODEX_HOME pointed at the account's own directory.
+#
+# The alternative - `codex logout && codex login` in the shared home - is what
+# caused the original rotation bug, and is no longer documented anywhere.
+# --------------------------------------------------------------------------
+
+cmd_login() {
+  name=""; force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1 ;;
+      -*)      die "unknown option for login: $1" ;;
+      *)       [ -n "$name" ] && die "login takes one account name"; name="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$name" ] || die "usage: codex-switch login <name>"
+  validate_name "$name"
+  require_codex_installed
+
+  if account_exists "$name" && [ "$force" -eq 0 ]; then
+    die "account '$name' already exists
+  to replace its credential with a fresh sign-in:  codex-switch login $name --force"
+  fi
+
+  ensure_store
+  dir=$(account_dir "$name")
+  mkdir -p "$dir" || die "cannot create $dir"
+  harden_dir "$dir"
+  link_shared_config "$dir"
+
+  info "signing in to ${C_BOLD}$name${C_RESET} ${C_DIM}(CODEX_HOME=$dir)${C_RESET}"
+  info "${C_DIM}sign out of ChatGPT in your browser first if this is a different account${C_RESET}"
+
+  CODEX_HOME="$dir" codex login || die "login failed - '$name' was not changed"
+  harden_file "$(account_auth "$name")"
+
+  new_id=$(auth_account_id "$(account_auth "$name")")
+  if [ -n "$new_id" ] && owner=$(account_for_id "$new_id") && [ "$owner" != "$name" ]; then
+    warn "this signed in as the same account as '$owner'
+  both copies will invalidate each other - remove one:
+    codex-switch rm $name
+  then sign out of ChatGPT in your browser and retry"
+  fi
+
+  info "${C_GREEN}ready${C_RESET} - activate it with: codex-switch use $name"
 }
 
 # --------------------------------------------------------------------------
@@ -319,6 +390,7 @@ main() {
   cmd="$1"; shift
   case "$cmd" in
     save)             cmd_save "$@" ;;
+    login)            cmd_login "$@" ;;
     use|switch)       cmd_use "$@" ;;
     list|ls)          cmd_list "$@" ;;
     which|current)    cmd_which "$@" ;;

@@ -107,7 +107,14 @@ list_accounts() {
 #
 # jq and python3 are both common but neither is guaranteed, so field access
 # degrades through three backends. The grep fallback is deliberately narrow: it
-# only ever looks for two specific keys in a file we wrote ourselves.
+# only ever looks for specific keys in a file we wrote ourselves.
+#
+# Every reader below MUST exit 0, even on a corrupt file. jq exits 5 on a parse
+# error, and under `set -e` a plain `x=$(reader f)` assignment inherits that and
+# kills the caller before it can report anything - which is exactly how a
+# corrupt auth.json turned into a silent exit 5 instead of an error message.
+# Hence the `|| true` on every backend call: absence of a field is a value here,
+# not a failure.
 # ---------------------------------------------------------------------------
 
 _json_backend() {
@@ -131,7 +138,7 @@ json_valid() {
 auth_access_token() {
   case "$(_json_backend)" in
     jq)
-      jq -r '(.tokens.access_token // .access_token // "")' "$1" 2>/dev/null ;;
+      jq -r '(.tokens.access_token // .access_token // "")' "$1" 2>/dev/null || true ;;
     python3)
       python3 -c '
 import json,sys
@@ -140,7 +147,7 @@ except Exception: sys.exit(0)
 if not isinstance(d, dict): sys.exit(0)
 t = d.get("tokens") or {}
 v = (t.get("access_token") if isinstance(t, dict) else None) or d.get("access_token") or ""
-print(v)' "$1" 2>/dev/null ;;
+print(v)' "$1" 2>/dev/null || true ;;
     grep)
       grep -o '"access_token"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" 2>/dev/null \
         | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' ;;
@@ -151,17 +158,105 @@ print(v)' "$1" 2>/dev/null ;;
 auth_api_key() {
   case "$(_json_backend)" in
     jq)
-      jq -r '(.OPENAI_API_KEY // "")' "$1" 2>/dev/null ;;
+      jq -r '(.OPENAI_API_KEY // "")' "$1" 2>/dev/null || true ;;
     python3)
       python3 -c '
 import json,sys
 try: d = json.load(open(sys.argv[1]))
 except Exception: sys.exit(0)
-print((d.get("OPENAI_API_KEY") or "") if isinstance(d, dict) else "")' "$1" 2>/dev/null ;;
+print((d.get("OPENAI_API_KEY") or "") if isinstance(d, dict) else "")' "$1" 2>/dev/null || true ;;
     grep)
       grep -o '"OPENAI_API_KEY"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" 2>/dev/null \
         | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' ;;
   esac
+}
+
+# The ChatGPT account a credential belongs to. Empty for API-key credentials,
+# which carry no identity at all.
+#
+# This is the field that makes rotation tractable: two files with the same
+# account_id are two copies of one server-side session, and only the newest can
+# still be valid.
+auth_account_id() {
+  case "$(_json_backend)" in
+    jq)
+      jq -r '(.tokens.account_id // "")' "$1" 2>/dev/null || true ;;
+    python3)
+      python3 -c '
+import json,sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+if not isinstance(d, dict): sys.exit(0)
+t = d.get("tokens")
+print((t.get("account_id") or "") if isinstance(t, dict) else "")' "$1" 2>/dev/null || true ;;
+    grep)
+      grep -o '"account_id"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" 2>/dev/null \
+        | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' ;;
+  esac
+}
+
+# When the credential was last issued or refreshed. An ISO-8601 string, so plain
+# string comparison orders it correctly.
+auth_last_refresh() {
+  case "$(_json_backend)" in
+    jq)
+      jq -r '(.last_refresh // "")' "$1" 2>/dev/null || true ;;
+    python3)
+      python3 -c '
+import json,sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+print((d.get("last_refresh") or "") if isinstance(d, dict) else "")' "$1" 2>/dev/null || true ;;
+    grep)
+      grep -o '"last_refresh"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" 2>/dev/null \
+        | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' ;;
+  esac
+}
+
+# Which saved account holds a given account_id, if any.
+account_for_id() {
+  [ -n "$1" ] || return 1
+  for _afi_name in $(list_accounts); do
+    _afi_auth=$(account_auth "$_afi_name")
+    [ -f "$_afi_auth" ] || continue
+    if [ "$(auth_account_id "$_afi_auth")" = "$1" ]; then
+      printf '%s\n' "$_afi_name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# The newest timestamped backup holding a credential for this account_id, if it
+# is newer than `since`. Prints "<path>\t<last_refresh>".
+#
+# This is what detects the situation that caused the original bug: a later login
+# for an account happened somewhere else, so the stored copy is already dead
+# server-side even though it is structurally perfect.
+newest_backup_for_id() {
+  _nbi_id="$1"
+  _nbi_since="$2"
+  [ -n "$_nbi_id" ] || return 1
+  _nbi_best=""
+  _nbi_best_at="$_nbi_since"
+
+  for _nbi_bak in "$CODEX_LIVE_HOME"/auth.json.*.bak; do
+    [ -f "$_nbi_bak" ] || continue
+    [ "$(auth_account_id "$_nbi_bak")" = "$_nbi_id" ] || continue
+    _nbi_at=$(auth_last_refresh "$_nbi_bak")
+    [ -n "$_nbi_at" ] || continue
+    # ISO-8601 sorts lexically, so > is a real time comparison here.
+    case "$_nbi_at" in
+      "$_nbi_best_at") continue ;;
+    esac
+    if [ "$_nbi_at" \> "$_nbi_best_at" ]; then
+      _nbi_best="$_nbi_bak"
+      _nbi_best_at="$_nbi_at"
+    fi
+  done
+
+  [ -n "$_nbi_best" ] || return 1
+  printf '%s\t%s\n' "$_nbi_best" "$_nbi_best_at"
 }
 
 # Which sign-in an auth.json represents: chatgpt, apikey, or unknown.
@@ -337,6 +432,80 @@ backup_live_auth() {
   _bl_stamp=$(date +%Y%m%d-%H%M%S)
   cp -p "$CODEX_LIVE_AUTH" "$CODEX_LIVE_AUTH.$_bl_stamp.bak" || die "backup failed"
   harden_file "$CODEX_LIVE_AUTH.$_bl_stamp.bak"
+}
+
+# Rescue a credential sitting in the shared home before it gets replaced.
+#
+# Any `codex login` leaves a REGULAR FILE at ~/.codex/auth.json. Relinking over
+# it used to discard that credential silently - and because a fresh login
+# invalidates the account's previous refresh token server-side, the stored copy
+# it fell back to was already dead. That is the whole bug.
+#
+# So: identify the credential by account_id, file it under the account that owns
+# it if it is newer than what is stored, and only then let the caller relink.
+adopt_live_credential() {
+  # A symlink means the live file already IS an account file; nothing to rescue.
+  [ -e "$CODEX_LIVE_AUTH" ] || return 0
+  [ -L "$CODEX_LIVE_AUTH" ] && return 0
+
+  health_status "$CODEX_LIVE_AUTH" >/dev/null 2>&1 || return 0
+
+  _alc_id=$(auth_account_id "$CODEX_LIVE_AUTH")
+  if [ -z "$_alc_id" ]; then
+    # API-key credentials have no identity to match on. backup_live_auth has
+    # already preserved it, so there is nothing more to do safely.
+    return 0
+  fi
+
+  if ! _alc_owner=$(account_for_id "$_alc_id"); then
+    warn "the credential in $CODEX_LIVE_AUTH does not belong to any saved account
+  it has been backed up, but nothing will refresh it from here on
+  to keep it:  codex-switch save <name> --force   (before switching)"
+    return 0
+  fi
+
+  _alc_stored=$(account_auth "$_alc_owner")
+  _alc_live_at=$(auth_last_refresh "$CODEX_LIVE_AUTH")
+  _alc_stored_at=$(auth_last_refresh "$_alc_stored")
+
+  # Only adopt a strictly newer credential. Copying an older one over a newer
+  # stored copy would recreate the bug in the opposite direction.
+  if [ -n "$_alc_live_at" ] && [ -n "$_alc_stored_at" ] && \
+     [ ! "$_alc_live_at" \> "$_alc_stored_at" ]; then
+    return 0
+  fi
+
+  cp "$CODEX_LIVE_AUTH" "$_alc_stored.tmp" || die "cannot update $_alc_stored"
+  mv "$_alc_stored.tmp" "$_alc_stored"
+  harden_file "$_alc_stored"
+  info "${C_GREEN}adopted${C_RESET} the newer credential in the shared home into '${C_BOLD}$_alc_owner${C_RESET}'"
+}
+
+# Warn when the credential we are about to activate has been superseded.
+#
+# A later login for the same account, made anywhere else, invalidates this one
+# server-side. Structural health checks cannot see that; a newer copy sitting in
+# a backup is the local evidence that it happened.
+warn_if_superseded() {
+  _wis_auth=$(account_auth "$1")
+  [ -f "$_wis_auth" ] || return 0
+
+  _wis_id=$(auth_account_id "$_wis_auth")
+  [ -n "$_wis_id" ] || return 0
+  _wis_at=$(auth_last_refresh "$_wis_auth")
+  [ -n "$_wis_at" ] || return 0
+
+  _wis_found=$(newest_backup_for_id "$_wis_id" "$_wis_at") || return 0
+  _wis_path=$(printf '%s' "$_wis_found" | cut -f1)
+  _wis_newer=$(printf '%s' "$_wis_found" | cut -f2)
+
+  warn "'$1' may already be invalid - a newer credential for the same account exists
+  stored:     $_wis_at
+  superseded by: $_wis_newer
+  found in:   $_wis_path
+  a later login invalidates the earlier token server-side, so this one is
+  probably dead. verify with:  codex-switch check $1 --deep
+  if it fails, sign in again:   codex-switch login $1 --force"
 }
 
 # Each account directory doubles as a CODEX_HOME for codex-run, so it needs a

@@ -35,22 +35,28 @@ used when present but is not required.
 
 ## Setup
 
-Sign in as your first account and save it:
+Sign in to each account, one command each:
 
 ```sh
-codex login
-codex-switch save personal
+codex-switch login personal
+codex-switch login work        # sign out of ChatGPT in your browser first
+codex-switch use personal
 ```
 
-Sign in as the second and save that too:
+`login` signs in with `CODEX_HOME` pointed at the account's own directory, so
+each credential is written where it will live.
 
-```sh
-codex logout
-codex login
-codex-switch save work
-```
+> **Do not use `codex logout && codex login` to add an account.** A login in the
+> shared `~/.codex` invalidates the stored copy of whichever account it replaces —
+> see [Rotation](#rotation-the-thing-that-bites) below. `codex-switch login` exists
+> to avoid it.
 
-That is the whole setup. `codex-switch list` shows what you have:
+Signing out of ChatGPT in the browser between logins matters: otherwise the
+second login silently re-authorizes the *same* account into a second directory,
+and the two copies then invalidate each other. `codex-switch login` detects this
+and warns, but the browser step avoids it entirely.
+
+`codex-switch list` shows what you have:
 
 ```
   ACCOUNT          MODE      HEALTH
@@ -65,6 +71,7 @@ it back and leaves the store alone.
 ## Switching — `codex-switch`
 
 ```sh
+codex-switch login work      # sign in to a new account, in its own home
 codex-switch use work        # make 'work' the active account
 codex-switch which           # -> work
 codex-switch list            # all accounts, with health
@@ -147,6 +154,31 @@ writes into the account's own file. Verified against Codex 0.146.0.
 `codex-run` sets `CODEX_HOME`, which Codex honours for its entire state
 directory.
 
+### Rotation, the thing that bites
+
+OpenAI rotates an account's refresh token on every login: a new sign-in
+**invalidates the previous one server-side**. So any stored copy older than the
+account's most recent login is already dead, no matter how well-formed it looks.
+It fails as an HTTP 401 `token_invalidated`, usually surfacing first as
+`MCP client for codex_apps failed to start` — because the connector scopes in the
+OAuth grant are the first thing to authenticate when Codex starts.
+
+Three consequences, all handled:
+
+- **A login in the shared home strands the stored copy.** So `codex-switch use`
+  adopts a newer credential found at `~/.codex/auth.json` back into the account
+  that owns it — matched by `account_id` — before relinking. It never discards it.
+- **One account must not live in two directories.** Both copies rotate against
+  each other until both die. `save`, `login` and `codex-run --init` all refuse or
+  warn on a duplicate `account_id`.
+- **A superseded credential cannot be detected structurally.** When a backup
+  holds a newer credential for the account you are switching to, `use` warns and
+  points at it. Otherwise only `check --deep` — or a real request — can tell.
+
+This is also why `codex-switch` binds by symlink: a refresh writes through to the
+account file, so the stored copy stays current instead of decaying into exactly
+this failure.
+
 **Health checks** accept either shape of credential. An API-key account's
 `auth.json` is `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-..."}` — no
 `access_token` field anywhere — so checking for one would reject a perfectly
@@ -166,6 +198,10 @@ Design notes and the measurements behind these choices are in
   exit and undo the switch. `--force` overrides.
 - Never overwrites a saved account without `--force`.
 - Never saves the active account under a second name by accident.
+- Never discards a credential: a newer one in the shared home is adopted into
+  its owning account, and anything unrecognised is backed up and reported.
+- Never lets one ChatGPT account occupy two directories, which would make both
+  copies invalid.
 - Account names are restricted to `[A-Za-z0-9_-]`, so they cannot escape the
   store.
 - Refuses to switch to a credential that fails its health check.
@@ -175,7 +211,7 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 64 tests
+bats test/            # 75 tests
 shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh
 ./test/clean-env.sh   # end-user simulation in a Docker container
 ```

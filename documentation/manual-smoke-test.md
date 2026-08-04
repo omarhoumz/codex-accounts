@@ -16,29 +16,62 @@ duplicate it here.
 
 ---
 
-### 1. Real sign-in and save
+### 1. First real account
 
 ```sh
-codex login                    # browser flow, account A
-codex-switch save personal
+codex-switch login personal    # browser flow, account A
+codex-switch use personal
 codex-switch list
 ```
 
 - [ ] `list` shows `personal`, mode `chatgpt`, health `ok`
 - [ ] `~/.codex/auth.json` is a symlink into `~/.codex-accounts/personal/`
-- [ ] `~/.codex/auth.json.bak` exists if you had a credential before
 
 ### 2. A second real account
 
+**Sign out of ChatGPT in your browser first**, or this re-authorizes account A.
+
 ```sh
-codex logout
-codex login                    # browser flow, account B
-codex-switch save work
+codex-switch login work        # browser flow, account B
 ```
 
-- [ ] `save work` succeeds — it must **not** complain about `personal`
-      (this is the marker-vs-symlink bug; it should be fixed)
+- [ ] No warning about signing in as the same account as `personal`
 - [ ] `codex-switch list` shows both, both `ok`
+- [ ] The two differ:
+      `for a in personal work; do jq -r .tokens.account_id ~/.codex-accounts/$a/auth.json; done`
+
+Do **not** use `codex logout && codex login` here. That routes the login through
+the shared home and strands the stored copy — the rotation bug that
+`documentation/design.md` records.
+
+### 2b. Both accounts actually work
+
+Structural health checks cannot see an invalidated token; only a real request can.
+
+```sh
+cd /tmp
+CODEX_HOME=~/.codex-accounts/personal codex exec --skip-git-repo-check "reply with exactly: OK" </dev/null
+CODEX_HOME=~/.codex-accounts/work     codex exec --skip-git-repo-check "reply with exactly: OK" </dev/null
+```
+
+- [ ] Both print `OK`
+- [ ] Neither reports `token_invalidated` or `MCP startup incomplete`
+
+### 2c. A stranded credential is adopted, not discarded
+
+The regression check for the original bug, using real tokens.
+
+```sh
+codex-switch use personal
+shasum ~/.codex-accounts/personal/auth.json          # note it
+codex logout && codex login                          # sign in as personal again
+codex-switch use work                                # must adopt, not discard
+shasum ~/.codex-accounts/personal/auth.json          # must have CHANGED
+```
+
+- [ ] `use work` prints `adopted the newer credential ... into 'personal'`
+- [ ] personal's hash changed — the fresh token was filed, not thrown away
+- [ ] `codex-switch use personal` then a `codex exec` still works, no 401
 
 ### 3. Switching actually changes identity
 

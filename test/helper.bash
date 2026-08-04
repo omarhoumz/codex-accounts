@@ -52,6 +52,24 @@ fixture_apikey() {
 JSON
 }
 
+# A chatgpt auth.json with a chosen identity and age, for the tests that turn on
+# which account a credential belongs to and which copy of it is newest.
+#   fixture_chatgpt_id FILE ACCOUNT_ID [LAST_REFRESH] [REFRESH_TOKEN]
+fixture_chatgpt_id() {
+  cat > "$1" <<JSON
+{
+  "auth_mode": "chatgpt",
+  "tokens": {
+    "id_token": "fake-id-token",
+    "access_token": "fake-access-token",
+    "refresh_token": "${4:-rt.fake.default}",
+    "account_id": "$2"
+  },
+  "last_refresh": "${3:-2026-01-01T00:00:00Z}"
+}
+JSON
+}
+
 fixture_corrupt()      { printf '{ this is not json' > "$1"; }
 fixture_empty()        { : > "$1"; }
 fixture_no_credential() { printf '{"auth_mode":"chatgpt","tokens":{}}\n' > "$1"; }

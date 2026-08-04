@@ -52,6 +52,69 @@ link — measured above, and it does not.
 Codex that does start replacing the file degrades to copy-like behaviour rather
 than silently writing to a detached inode.
 
+### Refresh-token rotation is the real hazard
+
+Found the hard way on 2026-08-04, with two real accounts, after the first
+version shipped. `codex-run work` failed with:
+
+```
+MCP client for `codex_apps` failed to start: HTTP 401
+{ "code": "token_invalidated",
+  "message": "Your authentication token has been invalidated. Please try signing in again." }
+```
+
+The five timestamped backups in `~/.codex/` turned out to be a timeline, and
+they identified the cause without guesswork:
+
+| snapshot | account | refresh token | issued |
+|---|---|---|---|
+| 12:38 | personal | `rt.1.AACkCiUd9` | 12:38 |
+| 12:39 | work | `rt.1.AACiJwpNW` | 12:39 |
+| 13:25 | personal | `rt.1.AAD7-N7zu` | 13:25 |
+| 13:27 | work | `rt.1.AACI9_K3R` | 13:26 |
+| `work/auth.json` | work | `rt.1.AACiJwpNW` | **12:39 — stale** |
+
+The stored work credential was the *12:39* token, while a 13:26 login had already
+replaced it. **OpenAI invalidates an account's previous refresh token when a new
+login issues one**, so the stored copy was dead on arrival — and structurally
+perfect, which is why the health check passed it.
+
+The account ids were never confused (`7d49d1ed` personal, `37c74df1` work,
+consistently). Two defects combined instead:
+
+1. **`use` discarded a newer credential.** Any `codex login` leaves a regular file
+   at `~/.codex/auth.json`. `use` replaced it with a symlink to the stored copy,
+   throwing the fresh token away — it survived only because `backup_live_auth`
+   happened to snapshot it first.
+2. **The documented setup flow created that situation.** `codex logout && codex
+   login && codex-switch save work` logs in through the shared home. Combined
+   with (1), the store goes stale against the server and the tool then activates
+   the dead credential.
+
+Fixes, all covered by `test/credential-rotation.bats`:
+
+- `adopt_live_credential` files a newer live credential under the account that
+  owns it — matched by `account_id`, and only when strictly newer — before
+  relinking. An unrecognised credential is backed up and reported, never dropped.
+- `codex-switch login <name>` signs in with `CODEX_HOME` set to the account
+  directory. The `logout && login` flow is gone from every doc.
+- `warn_if_superseded` scans backups for a newer credential for the same account
+  and warns, since that is the only local evidence a stored copy is dead.
+- `save`, `login` and `codex-run --init` refuse or warn when one `account_id`
+  would occupy two directories — both copies would rotate each other to death.
+
+**What would have prevented it:** the first version tested credential *files*
+thoroughly and the credential *lifecycle* not at all. The measurement table below
+established that a symlink survives a write, but never asked what makes a
+well-formed token stop working. A regression test needs an identity and an age on
+its fixtures, not just a valid shape — which is why `fixture_chatgpt_id` takes
+`account_id` and `last_refresh`.
+
+A second bug fell out of the fix: `jq` exits 5 on a parse error, so a plain
+`id=$(auth_account_id "$f")` assignment under `set -e` killed the script silently
+before `die` could report anything. Every JSON reader now ends `|| true` — a
+missing field is a value, not a failure.
+
 ### Health check accepts two credential shapes
 
 The intuitive check — does `auth.json` contain `"access_token"` — is wrong. An
