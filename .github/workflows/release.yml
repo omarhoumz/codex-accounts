@@ -47,7 +47,7 @@ jobs:
       - name: Verify before publishing
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck bats
-          shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh shell/codex-accounts.sh
+          shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh shell/codex-accounts.sh
           bats test/
 
       - name: Version in the code matches the tag

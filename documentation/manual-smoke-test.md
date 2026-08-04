@@ -107,12 +107,22 @@ would rather not spend two logins.
 
 ### 3. Switching actually changes identity
 
+`codex login status` prints only `Logged in using ChatGPT` for an OAuth account —
+no email, no account id — so it cannot tell the two apart. Compare `account_id`:
+
 ```sh
-codex-switch use personal && codex login status
-codex-switch use work     && codex login status
+for a in personal work; do
+  jq -r '.tokens.account_id' ~/.codex-accounts/$a/auth.json
+done
+codex-switch use personal && jq -r '.tokens.account_id' ~/.codex/auth.json
+codex-switch use work     && jq -r '.tokens.account_id' ~/.codex/auth.json
 ```
 
-- [ ] Each reports the account you expect — not the same one twice
+- [ ] The two accounts have different `account_id`s
+- [ ] The id read through `~/.codex/auth.json` follows the switch
+- [ ] `codex login status` succeeds in both cases
+
+Automatable — `test/smoke-real.sh` covers this.
 
 ### 4. Token refresh writes through the symlink
 
@@ -159,8 +169,16 @@ With a Codex session open in another terminal:
 codex-switch use work
 ```
 
-- [ ] Refused, with an explanation
+- [ ] Refused, and the message names the pid holding it up
 - [ ] `codex-switch use work --force` overrides it
+
+Note that "running" means any process named `codex` — a lingering
+`codex mcp-server`, an orphaned child, or the desktop app all count, not just an
+interactive session. That is why the refusal prints the pids.
+
+**Never `pkill -x codex` to clear the way.** It will kill your own interactive
+sessions. Identify the pid from the message and quit that session, or use
+`--force`.
 
 ### 7. Restore
 
@@ -170,7 +188,10 @@ codex-switch restore
 
 - [ ] `~/.codex/auth.json` is a regular file again, matching the backup
 - [ ] `~/.codex-accounts/` still holds both accounts
-- [ ] Plain `codex` works
+
+`restore` returns the *file*, not necessarily a working credential: if the backup
+predates a later login for that account, rotation has already invalidated it. That
+is expected, not a failure. Recover with `codex-switch use <name>`.
 
 ### 8. Brew install (after a release)
 

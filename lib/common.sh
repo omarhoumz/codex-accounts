@@ -377,6 +377,14 @@ codex_is_running() {
   pgrep -x codex >/dev/null 2>&1
 }
 
+# The pids holding things up. Without this the refusal says "quit it first" and
+# leaves you hunting - and it is not always an interactive session: a lingering
+# `codex mcp-server`, an orphaned child or the desktop app all match.
+codex_running_pids() {
+  command -v pgrep >/dev/null 2>&1 || return 0
+  pgrep -x codex 2>/dev/null | tr '\n' ' '
+}
+
 require_codex_installed() {
   command -v codex >/dev/null 2>&1 && return 0
   die "codex is not installed or not on PATH

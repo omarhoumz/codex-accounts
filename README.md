@@ -338,10 +338,11 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 114 tests
+bats test/            # 116 tests
 shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh \
   test/clean-env.sh shell/codex-accounts.sh
 ./test/clean-env.sh   # end-user simulation in a Docker container
+./test/smoke-real.sh  # steps 3,5,6,7 against two real accounts (spends API calls)
 ```
 
 Targets bash 3.2, the version macOS still ships. No associative arrays, no

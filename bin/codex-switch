@@ -197,9 +197,13 @@ cmd_use() {
   require_account "$name"
 
   if [ "$force" -eq 0 ] && codex_is_running; then
-    die "codex is currently running
+    die "codex is currently running (pid $(codex_running_pids))
   it rewrites auth.json on token refresh and would undo this switch
-  quit it first, or pass --force"
+  quit that session, or pass --force
+
+  not an interactive session? a lingering 'codex mcp-server', an orphaned
+  child or the desktop app also count. inspect with:
+    /bin/ps -o pid=,ppid=,command= -p \$(pgrep -x codex | tr '\\n' ',')"
   fi
 
   status=$(health_status "$(account_auth "$name")") || {
