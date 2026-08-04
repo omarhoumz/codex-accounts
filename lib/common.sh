@@ -9,7 +9,7 @@
 # lint pass over the library alone cannot see them being used.
 # shellcheck disable=SC2034
 
-CODEX_ACCOUNTS_VERSION="0.1.0"
+CODEX_ACCOUNTS_VERSION="0.1.1"
 
 # The live Codex state directory. Respects a CODEX_HOME the user already exports,
 # so codex-switch operates on the home Codex actually reads.
