@@ -44,7 +44,7 @@ ${C_BOLD}COMMANDS${C_RESET}
   relogin <name>          Sign in again to an existing account, in place
   save <name> [--force]   Save the currently signed-in account, then activate it
   use <name> [--force]    Make <name> the active account
-  list                    List saved accounts with sign-in mode and health
+  list [--names]          List saved accounts with sign-in mode and health
   which                   Print the active account name
   check <name> [--deep]   Health-check one account (--deep asks Codex itself)
   repair [--yes]          Re-file credentials that ended up under the wrong account
@@ -411,6 +411,13 @@ cmd_repair() {
 # --------------------------------------------------------------------------
 
 cmd_list() {
+  # --names prints one bare account name per line, for shell completion and
+  # scripts. The decorated table is for humans and its columns are not a contract.
+  if [ "${1:-}" = "--names" ]; then
+    list_accounts
+    return 0
+  fi
+
   accounts=$(list_accounts)
   [ -n "$accounts" ] || {
     info "no accounts saved yet"

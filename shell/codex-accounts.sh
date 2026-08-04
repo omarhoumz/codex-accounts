@@ -32,6 +32,57 @@
 #
 #   command codex login        # shell builtin, skips the function
 
+# ---------------------------------------------------------------------------
+# Completions
+#
+# Loaded here as well as installed by the Homebrew formula, because a
+# from-source install has nowhere standard to put them. Completing account
+# names is the part that actually saves typing:
+#
+#   codex-switch use <TAB>   ->  personal  work
+# ---------------------------------------------------------------------------
+
+_codex_accounts_load_completions() {
+  # This file's own path: bash exposes BASH_SOURCE, and zsh sets $0 to the
+  # sourced file. Deliberately no zsh-only expansions, so the file stays
+  # parseable as bash for linting.
+  _ca_src="$0"
+  if [ -n "${BASH_SOURCE:-}" ]; then
+    _ca_src="${BASH_SOURCE[0]}"
+  fi
+
+  _ca_dir=$(cd "$(dirname "$_ca_src")/../completions" 2>/dev/null && pwd -P) || _ca_dir=""
+  if [ -z "$_ca_dir" ]; then
+    unset _ca_src _ca_dir
+    return 0
+  fi
+
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    # Put the directory on fpath, guarded so re-sourcing an rc file cannot grow
+    # fpath without bound.
+    case ":${fpath[*]}:" in
+      *":$_ca_dir:"*) ;;
+      *) fpath=("$_ca_dir" "${fpath[@]}") ;;
+    esac
+    # If compinit has already run, register now; otherwise fpath is enough.
+    if command -v compdef >/dev/null 2>&1; then
+      autoload -Uz _codex-accounts 2>/dev/null || true
+      compdef _codex-accounts codex-accounts codex-switch codex-run 2>/dev/null || true
+    fi
+  elif [ -n "${BASHVERSION:-${BASH_VERSION:-}}" ] && [ -r "$_ca_dir/codex-accounts.bash" ]; then
+    # shellcheck source=../completions/codex-accounts.bash
+    . "$_ca_dir/codex-accounts.bash"
+  fi
+
+  unset _ca_src _ca_dir
+}
+
+_codex_accounts_load_completions
+
+# ---------------------------------------------------------------------------
+# The codex wrapper
+# ---------------------------------------------------------------------------
+
 codex() {
   # No account store yet: nothing to protect, behave like plain codex.
   if [ ! -d "${CODEX_ACCOUNTS_DIR:-$HOME/.codex-accounts}" ]; then

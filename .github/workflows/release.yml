@@ -47,7 +47,7 @@ jobs:
       - name: Verify before publishing
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck bats
-          shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh shell/codex-accounts.sh
+          shellcheck -x -P bin:.:completions bin/codex-accounts bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh shell/codex-accounts.sh completions/codex-accounts.bash
           bats test/
 
       - name: Version in the code matches the tag
@@ -138,11 +138,17 @@ jobs:
             def install
               libexec.install "lib"
               libexec.install "shell"
+              libexec.install "completions"
               libexec.install "bin" => "tools"
               # The scripts source ../lib/common.sh relative to their own real
               # path, so the bin/ and lib/ pair has to stay adjacent in libexec.
+              bin.install_symlink libexec/"tools/codex-accounts"
               bin.install_symlink libexec/"tools/codex-switch"
               bin.install_symlink libexec/"tools/codex-run"
+
+              # One completion file serves all three commands.
+              zsh_completion.install libexec/"completions/_codex-accounts" => "_codex-accounts"
+              bash_completion.install libexec/"completions/codex-accounts.bash" => "codex-accounts"
             end
 
             def caveats
@@ -163,10 +169,14 @@ jobs:
             end
 
             test do
+              assert_match "codex-accounts", shell_output("#{bin}/codex-accounts --version")
               assert_match "codex-switch", shell_output("#{bin}/codex-switch --version")
               assert_match "codex-run", shell_output("#{bin}/codex-run --version")
               assert_match "no accounts saved yet",
                            shell_output("CODEX_ACCOUNTS_DIR=#{testpath}/acc #{bin}/codex-switch list")
+              # The umbrella must reach codex-run, which lives beside it in libexec.
+              assert_match "run <account>",
+                           shell_output("#{bin}/codex-accounts run 2>&1", 1)
             end
           end
           EOF

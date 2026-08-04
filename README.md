@@ -8,10 +8,13 @@ around that:
 
 | | | |
 |---|---|---|
+| **`codex-accounts`** | one entry point for every command | `codex-accounts --help` |
 | **`codex-switch`** | one account at a time, in the normal `~/.codex` | `codex-switch use work` |
 | **`codex-run`** | several accounts at once, each isolated | `codex-run work` |
 
-Both read the same account store, so an account saved once works with either.
+`codex-accounts <verb>` does everything; `codex-switch` and `codex-run` are
+shorthands for the two verbs used most, taking identical arguments. All three
+read the same account store, so an account saved once works with any of them.
 
 ## Install
 
@@ -149,6 +152,7 @@ it back and leaves the store alone.
 ## Switching — `codex-switch`
 
 ```sh
+codex-accounts login work    # or the shorthand form below - identical
 codex-switch login work      # sign in to a new account, in its own home
 codex-switch relogin work    # sign in again to an existing account, in place
 codex-switch use work        # make 'work' the active account
@@ -195,6 +199,28 @@ own settings, replace that symlink with a real file:
 rm ~/.codex-accounts/work/config.toml
 $EDITOR ~/.codex-accounts/work/config.toml
 ```
+
+## Completions
+
+`zsh` and `bash` completions cover all three commands — subcommands, flags, and
+**live account names** read from your store:
+
+```console
+$ codex-switch use <TAB>
+personal  work
+
+$ codex-accounts <TAB>
+check  help  list  login  relogin  repair  restore  rm  run  save  shell-init  use  which
+```
+
+Homebrew installs them automatically. From source, they come with the shell
+integration (`codex-accounts shell-init`), which puts the directory on `fpath`
+for zsh and sources the bash file.
+
+`codex-switch list --names` prints bare account names, one per line — that is
+what the completions read, and it is the supported interface for scripting. The
+decorated table from plain `list` is for humans and its columns are not a
+contract.
 
 ## Aliases
 
@@ -380,9 +406,10 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 116 tests
-shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh \
-  test/clean-env.sh shell/codex-accounts.sh
+bats test/            # 143 tests
+shellcheck -x -P bin:.:completions bin/codex-accounts bin/codex-switch bin/codex-run \
+  install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh \
+  shell/codex-accounts.sh completions/codex-accounts.bash
 ./test/clean-env.sh   # end-user simulation in a Docker container
 ./test/smoke-real.sh  # steps 3,5,6,7 against two real accounts (spends API calls)
 ```

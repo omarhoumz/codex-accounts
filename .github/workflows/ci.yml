@@ -26,7 +26,7 @@ jobs:
           shellcheck --version
 
       - name: Lint
-        run: shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh shell/codex-accounts.sh
+        run: shellcheck -x -P bin:.:completions bin/codex-accounts bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh shell/codex-accounts.sh completions/codex-accounts.bash
 
   test:
     name: bats (${{ matrix.os }})

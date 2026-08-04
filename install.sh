@@ -13,7 +13,7 @@ set -eu
 
 PREFIX="${PREFIX:-$HOME/.local/bin}"
 ACTION="install"
-TOOLS="codex-switch codex-run"
+TOOLS="codex-accounts codex-switch codex-run"
 SHELL_INIT=0
 RCFILE=""
 

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+#
+# codex-accounts - one entry point for everything.
+#
+# Deliberately thin: it resolves the sibling tool and execs it, so there is no
+# second implementation of any verb to keep in step.
+#
+#   codex-accounts run <account> [args...]   ->  codex-run <account> [args...]
+#   codex-accounts <anything else>           ->  codex-switch <anything else>
+#
+# codex-switch and codex-run remain the short front doors for the two things
+# done most often, switching and running. This exists because `codex-switch`
+# grew eleven subcommands and stopped being self-describing as the manager,
+# while neither name matched the project.
+
+set -eu
+
+# Resolve through the install symlink so the siblings are found relative to the
+# real script, not to ~/.local/bin.
+self="$0"
+guard=0
+while [ -L "$self" ]; do
+  guard=$((guard + 1))
+  [ "$guard" -gt 40 ] && { echo "error: symlink loop resolving $0" >&2; exit 1; }
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self="$link" ;;
+    *)  self="$(dirname "$self")/$link" ;;
+  esac
+done
+here="$(cd "$(dirname "$self")" && pwd -P)"
+CODEX_ACCOUNTS_ROOT="$(cd "$here/.." && pwd -P)"
+
+# shellcheck source=../lib/common.sh
+. "$here/../lib/common.sh"
+
+SWITCH="$here/codex-switch"
+RUN="$here/codex-run"
+
+usage() {
+  cat <<EOF
+${C_BOLD}codex-accounts${C_RESET} - manage multiple OpenAI Codex CLI accounts
+
+${C_BOLD}USAGE${C_RESET}
+  codex-accounts <command> [options]
+
+${C_BOLD}ACCOUNTS${C_RESET}
+  login <name> [--force]  Sign in to a new account in its own home
+  relogin <name>          Sign in again to an existing account, in place
+  save <name> [--force]   Save the currently signed-in account, then activate it
+  rm <name> [--yes]       Delete a saved account
+
+${C_BOLD}USING THEM${C_RESET}
+  use <name> [--force]    Make <name> the active account for plain 'codex'
+  run <name> [args...]    Run Codex as <name> in an isolated home, concurrently
+  which                   Print the active account name
+  list [--names]          List saved accounts with sign-in mode and health
+
+${C_BOLD}KEEPING IT HEALTHY${C_RESET}
+  check <name> [--deep]   Health-check one account (--deep asks Codex itself)
+  repair [--yes]          Re-file credentials that ended up under the wrong account
+  restore                 Restore the original auth.json from its backup
+
+${C_BOLD}SETUP${C_RESET}
+  shell-init [--remove]   Add (or remove) the shell integration in your shell rc
+
+${C_BOLD}GETTING STARTED${C_RESET}
+  codex-accounts login personal
+  codex-accounts login work      # sign out of ChatGPT in the browser first
+  codex-accounts use personal
+  codex-accounts shell-init      # recommended
+
+${C_BOLD}SHORTHANDS${C_RESET}
+  The two most-used verbs also have their own commands, which take exactly the
+  same arguments:
+
+    codex-switch <verb>    same as  codex-accounts <verb>
+    codex-run <name> ...   same as  codex-accounts run <name> ...
+
+Version $CODEX_ACCOUNTS_VERSION
+EOF
+}
+
+[ $# -gt 0 ] || { usage; exit 1; }
+
+case "$1" in
+  -h|--help|help)
+    usage
+    exit 0 ;;
+  --version|-V)
+    printf 'codex-accounts %s\n' "$CODEX_ACCOUNTS_VERSION"
+    exit 0 ;;
+  run)
+    shift
+    [ $# -gt 0 ] || die "usage: codex-accounts run <account> [codex args...]"
+    exec "$RUN" "$@" ;;
+  -*)
+    die "unknown option: $1
+  codex-accounts takes a command first - see 'codex-accounts --help'" ;;
+  *)
+    # Everything else is a codex-switch verb. Let it own the error message for an
+    # unknown one, so there is a single place that lists the valid commands.
+    exec "$SWITCH" "$@" ;;
+esac

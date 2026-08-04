@@ -1,0 +1,118 @@
+#compdef codex-accounts codex-switch codex-run
+#
+# zsh completion for codex-accounts, codex-switch and codex-run.
+#
+# One file for all three: they share a verb set, and $service tells us which was
+# typed. Account names are read live from the store, which is the part that
+# actually saves typing.
+
+# Bare names, from the machine-readable lister rather than the decorated table.
+(( $+functions[_codex_accounts_names] )) ||
+_codex_accounts_names() {
+  local -a names
+  names=(${(f)"$(codex-switch list --names 2>/dev/null)"})
+  (( ${#names} )) && _describe -t accounts 'account' names
+}
+
+(( $+functions[_codex_accounts_verbs] )) ||
+_codex_accounts_verbs() {
+  local -a verbs
+  verbs=(
+    'login:sign in to a new account in its own home'
+    'relogin:sign in again to an existing account, in place'
+    'save:save the currently signed-in account, then activate it'
+    'use:make an account the active one for plain codex'
+    'list:list saved accounts with sign-in mode and health'
+    'which:print the active account name'
+    'check:health-check one account'
+    'repair:re-file credentials that ended up under the wrong account'
+    'rm:delete a saved account'
+    'restore:restore the original auth.json from its backup'
+    'shell-init:add or remove the shell integration'
+    'help:show help'
+  )
+  # `run` exists only on the umbrella; codex-run is the standalone form.
+  [[ $service == codex-accounts ]] && verbs+=('run:run Codex as an account, isolated')
+  _describe -t commands 'command' verbs
+}
+
+_codex_accounts() {
+  local curcontext="$curcontext" state
+  local -a args
+
+  case $service in
+    codex-run)
+      # codex-run <account> [codex args...] - the account must come first, and
+      # everything after it belongs to codex, so do not guess at it.
+      if (( CURRENT == 2 )); then
+        _alternative \
+          'accounts:account:_codex_accounts_names' \
+          'options:option:((--list\:"list accounts available to run" --init\:"create an account and sign in" -h\:"show help"))'
+      fi
+      return
+      ;;
+  esac
+
+  if (( CURRENT == 2 )); then
+    _codex_accounts_verbs
+    return
+  fi
+
+  # Second word onwards: complete against the verb that was chosen.
+  local verb=${words[2]}
+  if [[ $service == codex-accounts && $verb == run ]]; then
+    (( CURRENT == 3 )) && _codex_accounts_names
+    return
+  fi
+
+  case $verb in
+    use)
+      if (( CURRENT == 3 )); then
+        _codex_accounts_names
+      else
+        _values 'option' '--force[skip the safety checks]'
+      fi
+      ;;
+    login)
+      (( CURRENT == 3 )) || _values 'option' '--force[replace an existing account credential]'
+      ;;
+    relogin|restore|which)
+      (( CURRENT == 3 )) && _codex_accounts_names
+      ;;
+    save)
+      if (( CURRENT == 3 )); then
+        _message 'new account name'
+      else
+        _values 'option' '--force[overwrite an existing account]'
+      fi
+      ;;
+    check)
+      if (( CURRENT == 3 )); then
+        _codex_accounts_names
+      else
+        _values 'option' '--deep[ask Codex whether the credential still works]'
+      fi
+      ;;
+    rm)
+      if (( CURRENT == 3 )); then
+        _codex_accounts_names
+      else
+        _values 'option' '--yes[do not prompt]' '--force[remove even if active]'
+      fi
+      ;;
+    repair)
+      _values 'option' '--yes[do not prompt]'
+      ;;
+    shell-init)
+      _values 'option' \
+        '--remove[take the integration out again]' \
+        '--rc[which rc file to edit]:rc file:_files' \
+        '--print[print the path to the shell snippet]'
+      ;;
+    list)
+      _values 'option' '--names[print bare account names, one per line]'
+      ;;
+  esac
+}
+
+_codex_accounts "$@"
