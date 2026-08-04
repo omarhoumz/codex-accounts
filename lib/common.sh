@@ -9,7 +9,7 @@
 # lint pass over the library alone cannot see them being used.
 # shellcheck disable=SC2034
 
-CODEX_ACCOUNTS_VERSION="0.1.2"
+CODEX_ACCOUNTS_VERSION="0.1.3"
 
 # The live Codex state directory. Respects a CODEX_HOME the user already exports,
 # so codex-switch operates on the home Codex actually reads.
@@ -429,7 +429,21 @@ CODEX_RC_MARK_END="# <<< codex-accounts <<<"
 #   repo:  <repo>/bin/codex-switch      -> <repo>/shell/codex-accounts.sh
 #   brew:  libexec/tools/codex-switch   -> libexec/shell/codex-accounts.sh
 shell_snippet_path() {
-  printf '%s\n' "$CODEX_ACCOUNTS_ROOT/shell/codex-accounts.sh"
+  _ssp_root="$CODEX_ACCOUNTS_ROOT"
+
+  # Under Homebrew, CODEX_ACCOUNTS_ROOT is the VERSIONED Cellar path. Writing
+  # that into a shell rc file means the next `brew upgrade` moves it and the
+  # source line breaks silently - no wrapper, no completions, no error anyone
+  # notices. opt/ is the stable symlink Homebrew maintains for exactly this.
+  case "$_ssp_root" in
+    */Cellar/codex-accounts/*)
+      _ssp_prefix=${_ssp_root%%/Cellar/*}
+      if [ -d "$_ssp_prefix/opt/codex-accounts/libexec" ]; then
+        _ssp_root="$_ssp_prefix/opt/codex-accounts/libexec"
+      fi ;;
+  esac
+
+  printf '%s\n' "$_ssp_root/shell/codex-accounts.sh"
 }
 
 # Which rc file to edit, inferred from the login shell.
@@ -511,10 +525,22 @@ rc_add_integration() {
   info "${C_DIM}active in new shells; for this one:  source $_rai_rc${C_RESET}"
 }
 
+# rc_remove_integration <rc file> [only if it points at this snippet]
+#
+# The second argument matters when more than one install exists. Uninstalling a
+# from-source copy used to strip the rc line even when a Homebrew copy still
+# provided it, silently disarming the codex login guard.
 rc_remove_integration() {
   _rri_rc="$1"
+  _rri_only="${2:-}"
   if ! rc_has_integration "$_rri_rc"; then
     info "no shell integration in $_rri_rc"
+    return 0
+  fi
+
+  if [ -n "$_rri_only" ] && ! grep -qF "$_rri_only" "$_rri_rc"; then
+    info "left the shell integration in $_rri_rc alone"
+    info "${C_DIM}it points at another install, not $_rri_only${C_RESET}"
     return 0
   fi
 

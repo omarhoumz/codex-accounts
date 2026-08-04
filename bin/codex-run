@@ -48,6 +48,7 @@ ${C_BOLD}OPTIONS${C_RESET}
   --list          List accounts available to run
   --init <name>   Create an empty account home and sign in to it
   -h, --help      Show this help
+  -V, --version   Print the version
 
 ${C_BOLD}EXAMPLES${C_RESET}
   codex-run work                      # interactive session as 'work'

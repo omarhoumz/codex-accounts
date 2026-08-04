@@ -33,13 +33,13 @@ _codex_accounts_complete() {
   prev=${COMP_WORDS[COMP_CWORD-1]}
   cmd=${COMP_WORDS[0]##*/}
 
-  verbs="login relogin save use list which check repair rm restore shell-init help"
+  verbs="login relogin save use list which check repair rm restore shell-init help --help --version"
   [ "$cmd" = "codex-accounts" ] && verbs="$verbs run"
 
   # codex-run takes the account first, then hands everything to codex.
   if [ "$cmd" = "codex-run" ]; then
     if [ "$COMP_CWORD" -eq 1 ]; then
-      _ca_reply "$(_codex_accounts_names) --list --init -h" "$cur"
+      _ca_reply "$(_codex_accounts_names) --list --init --help --version" "$cur"
     fi
     return
   fi
@@ -84,7 +84,7 @@ _codex_accounts_complete() {
       if [ "$prev" = "--rc" ]; then
         _ca_reply_files "$cur"
       else
-        _ca_reply "--remove --rc --print" "$cur"
+        _ca_reply "--remove --rc --print --only-mine" "$cur"
       fi
       ;;
   esac

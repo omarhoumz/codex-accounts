@@ -64,6 +64,10 @@ ${C_BOLD}KEEPING IT HEALTHY${C_RESET}
 ${C_BOLD}SETUP${C_RESET}
   shell-init [--remove]   Add (or remove) the shell integration in your shell rc
 
+${C_BOLD}OPTIONS${C_RESET}
+  -h, --help              Show this help
+  -V, --version           Print the version
+
 ${C_BOLD}GETTING STARTED${C_RESET}
   codex-accounts login personal
   codex-accounts login work      # sign out of ChatGPT in the browser first

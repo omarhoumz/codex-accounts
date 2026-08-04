@@ -164,10 +164,12 @@ do_uninstall() {
 
   # Same delegation as install: one implementation, both directions.
   if [ -x "$repo/bin/codex-switch" ]; then
+    # --only-mine: do not disarm an integration provided by another install
+    # (a Homebrew copy, typically) just because this one is going away.
     if [ -n "$RCFILE" ]; then
-      "$repo/bin/codex-switch" shell-init --remove --rc "$RCFILE" || true
+      "$repo/bin/codex-switch" shell-init --remove --only-mine --rc "$RCFILE" || true
     else
-      "$repo/bin/codex-switch" shell-init --remove || true
+      "$repo/bin/codex-switch" shell-init --remove --only-mine || true
     fi
   fi
 

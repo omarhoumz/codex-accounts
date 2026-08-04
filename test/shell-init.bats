@@ -212,3 +212,109 @@ setup() {
   [ "$status" -eq 0 ]
   grep -q "shell/codex-accounts.sh" "$RC"
 }
+
+# --- uninstall must not disarm another install ----------------------------
+#
+# Seen for real: uninstalling the from-source copy stripped the rc line even
+# though a Homebrew copy still provided the wrapper, silently disarming the
+# codex login guard.
+
+@test "--only-mine leaves a line pointing at another install alone" {
+  # An rc line from a different install, e.g. Homebrew's libexec.
+  cat >> "$RC" <<EOF
+
+# >>> codex-accounts >>>
+source "/opt/homebrew/Cellar/codex-accounts/9.9.9/libexec/shell/codex-accounts.sh"
+# <<< codex-accounts <<<
+EOF
+
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC" --remove --only-mine
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"points at another install"* ]]
+  grep -q "9.9.9" "$RC"
+}
+
+@test "--only-mine does remove a line pointing at this install" {
+  "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC"
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC" --remove --only-mine
+  [ "$status" -eq 0 ]
+  ! grep -q "codex-accounts" "$RC"
+}
+
+@test "--remove without --only-mine removes regardless of install" {
+  cat >> "$RC" <<EOF
+
+# >>> codex-accounts >>>
+source "/somewhere/else/shell/codex-accounts.sh"
+# <<< codex-accounts <<<
+EOF
+  run "$REPO_ROOT/bin/codex-switch" shell-init --rc "$RC" --remove
+  [ "$status" -eq 0 ]
+  ! grep -q "codex-accounts" "$RC"
+}
+
+@test "install.sh --uninstall keeps another install's integration" {
+  cat >> "$RC" <<EOF
+
+# >>> codex-accounts >>>
+source "/opt/homebrew/Cellar/codex-accounts/9.9.9/libexec/shell/codex-accounts.sh"
+# <<< codex-accounts <<<
+EOF
+  "$INSTALL" --prefix "$PREFIX" >/dev/null
+  run "$INSTALL" --prefix "$PREFIX" --rc "$RC" --uninstall
+  [ "$status" -eq 0 ]
+  grep -q "9.9.9" "$RC"
+  [ ! -e "$PREFIX/codex-switch" ]
+}
+
+@test "install.sh --uninstall still removes its own integration" {
+  "$INSTALL" --prefix "$PREFIX" --rc "$RC" --shell-init >/dev/null
+  run "$INSTALL" --prefix "$PREFIX" --rc "$RC" --uninstall
+  [ "$status" -eq 0 ]
+  ! grep -q "codex-accounts" "$RC"
+}
+
+# --- Homebrew's versioned path must not reach a shell rc file -------------
+
+@test "a Cellar path is rewritten to the stable opt symlink" {
+  # Simulate a Homebrew tree: bin lives in libexec/tools, and opt/<name> is the
+  # stable symlink Homebrew keeps pointing at the current version.
+  cellar="$BATS_TEST_TMPDIR/brew/Cellar/codex-accounts/9.9.9"
+  mkdir -p "$cellar/libexec" "$BATS_TEST_TMPDIR/brew/opt"
+  cp -R "$REPO_ROOT/lib" "$REPO_ROOT/shell" "$cellar/libexec/"
+  cp -R "$REPO_ROOT/bin" "$cellar/libexec/tools"
+  ln -s "$cellar" "$BATS_TEST_TMPDIR/brew/opt/codex-accounts"
+
+  run "$cellar/libexec/tools/codex-switch" shell-init --print
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/opt/codex-accounts/libexec/shell/codex-accounts.sh" ]]
+  [[ "$output" != *"9.9.9"* ]]
+}
+
+@test "the rc line written from a Cellar path survives a version change" {
+  cellar="$BATS_TEST_TMPDIR/brew/Cellar/codex-accounts/9.9.9"
+  mkdir -p "$cellar/libexec" "$BATS_TEST_TMPDIR/brew/opt"
+  cp -R "$REPO_ROOT/lib" "$REPO_ROOT/shell" "$cellar/libexec/"
+  cp -R "$REPO_ROOT/bin" "$cellar/libexec/tools"
+  ln -s "$cellar" "$BATS_TEST_TMPDIR/brew/opt/codex-accounts"
+
+  "$cellar/libexec/tools/codex-switch" shell-init --rc "$RC" >/dev/null
+  grep -q "/opt/codex-accounts/libexec" "$RC"
+  ! grep -q "9.9.9" "$RC"
+
+  # A new version arrives and opt/ is repointed; the rc line must still resolve.
+  newcellar="$BATS_TEST_TMPDIR/brew/Cellar/codex-accounts/10.0.0"
+  mkdir -p "$newcellar/libexec"
+  cp -R "$REPO_ROOT/shell" "$newcellar/libexec/"
+  rm "$BATS_TEST_TMPDIR/brew/opt/codex-accounts"
+  ln -s "$newcellar" "$BATS_TEST_TMPDIR/brew/opt/codex-accounts"
+
+  snippet=$(grep -o '"[^"]*codex-accounts.sh"' "$RC" | tr -d '"')
+  [ -r "$snippet" ]
+}
+
+@test "a source install keeps its own path" {
+  run "$REPO_ROOT/bin/codex-switch" shell-init --print
+  [ "$status" -eq 0 ]
+  [ "$output" = "$REPO_ROOT/shell/codex-accounts.sh" ]
+}

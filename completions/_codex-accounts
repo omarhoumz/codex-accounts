@@ -30,6 +30,8 @@ _codex_accounts_verbs() {
     'restore:restore the original auth.json from its backup'
     'shell-init:add or remove the shell integration'
     'help:show help'
+    '--help:show help'
+    '--version:print the version'
   )
   # `run` exists only on the umbrella; codex-run is the standalone form.
   [[ $service == codex-accounts ]] && verbs+=('run:run Codex as an account, isolated')
@@ -47,7 +49,7 @@ _codex_accounts() {
       if (( CURRENT == 2 )); then
         _alternative \
           'accounts:account:_codex_accounts_names' \
-          'options:option:((--list\:"list accounts available to run" --init\:"create an account and sign in" -h\:"show help"))'
+          'options:option:((--list\:"list accounts available to run" --init\:"create an account and sign in" --help\:"show help" --version\:"print the version"))'
       fi
       return
       ;;
@@ -106,6 +108,7 @@ _codex_accounts() {
     shell-init)
       _values 'option' \
         '--remove[take the integration out again]' \
+        '--only-mine[only remove a line pointing at this install]' \
         '--rc[which rc file to edit]:rc file:_files' \
         '--print[print the path to the shell snippet]'
       ;;

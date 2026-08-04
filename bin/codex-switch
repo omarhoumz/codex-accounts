@@ -49,6 +49,7 @@ ${C_BOLD}COMMANDS${C_RESET}
   check <name> [--deep]   Health-check one account (--deep asks Codex itself)
   repair [--yes]          Re-file credentials that ended up under the wrong account
   shell-init [--remove]   Add (or remove) the shell integration in your shell rc
+  --version               Print the version
   rm <name> [--yes]       Delete a saved account
   restore                 Restore the original auth.json from its backup
   help                    Show this help
@@ -58,6 +59,7 @@ ${C_BOLD}OPTIONS${C_RESET}
   --deep    Verify against Codex with 'codex login status' (requires network)
   --yes     Do not prompt for confirmation
   -h        Show this help
+  -V        Print the version (--version)
 
 ${C_BOLD}GETTING STARTED${C_RESET}
   codex-switch login personal   # sign in, straight into its own home
@@ -310,10 +312,11 @@ cmd_relogin() {
 # --------------------------------------------------------------------------
 
 cmd_shell_init() {
-  rcfile=""; remove=0
+  rcfile=""; remove=0; only_mine=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --remove)  remove=1 ;;
+      --only-mine) only_mine=1 ;;
       --rc)      shift; [ $# -gt 0 ] || die "--rc needs a file"; rcfile="$1" ;;
       --rc=*)    rcfile="${1#--rc=}" ;;
       --print)   shell_snippet_path; return 0 ;;
@@ -325,7 +328,11 @@ cmd_shell_init() {
   [ -n "$rcfile" ] || rcfile=$(default_rcfile)
 
   if [ "$remove" -eq 1 ]; then
-    rc_remove_integration "$rcfile"
+    if [ "$only_mine" -eq 1 ]; then
+      rc_remove_integration "$rcfile" "$(shell_snippet_path)"
+    else
+      rc_remove_integration "$rcfile"
+    fi
   else
     rc_add_integration "$rcfile"
   fi

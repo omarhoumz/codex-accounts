@@ -258,3 +258,42 @@ work" ]
   [[ "$before" != *"run:"* ]]
   [[ "$after" == *"run:"* ]]
 }
+
+# --- --version is discoverable, not just present -------------------------
+
+@test "every command documents --version in its help" {
+  for c in codex-accounts codex-switch codex-run; do
+    run "$REPO_ROOT/bin/$c" --help
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"--version"* ]] || { echo "$c help omits --version"; false; }
+  done
+}
+
+@test "every command answers --version and -V" {
+  for c in codex-accounts codex-switch codex-run; do
+    run "$REPO_ROOT/bin/$c" --version
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"$c"* ]]
+    run "$REPO_ROOT/bin/$c" -V
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"$c"* ]]
+  done
+}
+
+@test "all three report the same version" {
+  a=$("$REPO_ROOT/bin/codex-accounts" --version | awk '{print $2}')
+  b=$("$REPO_ROOT/bin/codex-switch" --version | awk '{print $2}')
+  c=$("$REPO_ROOT/bin/codex-run" --version | awk '{print $2}')
+  [ "$a" = "$b" ] && [ "$b" = "$c" ]
+}
+
+@test "the bash completion offers --version at the first word" {
+  run bash -c "
+    source '$REPO_ROOT/completions/codex-accounts.bash'
+    COMP_WORDS=(codex-accounts --)
+    COMP_CWORD=1
+    _codex_accounts_complete
+    printf '%s\n' \"\${COMPREPLY[@]}\"
+  "
+  [[ "$output" == *"--version"* ]]
+}

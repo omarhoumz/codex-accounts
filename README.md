@@ -406,7 +406,7 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 143 tests
+bats test/            # 155 tests
 shellcheck -x -P bin:.:completions bin/codex-accounts bin/codex-switch bin/codex-run \
   install.sh lib/common.sh test/clean-env.sh test/smoke-real.sh \
   shell/codex-accounts.sh completions/codex-accounts.bash
