@@ -74,18 +74,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.meta.outputs.tag }}" \
-            --title "${{ steps.meta.outputs.tag }}" \
-            --generate-notes \
-            "${{ steps.tarball.outputs.path }}" \
-            "${{ steps.tarball.outputs.path }}.sha256"
+          tag="${{ steps.meta.outputs.tag }}"
+          # Idempotent, so re-running a release to fix a downstream step works.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release $tag exists - replacing its assets"
+            gh release upload "$tag" \
+              "${{ steps.tarball.outputs.path }}" \
+              "${{ steps.tarball.outputs.path }}.sha256" --clobber
+          else
+            gh release create "$tag" \
+              --title "$tag" \
+              --generate-notes \
+              "${{ steps.tarball.outputs.path }}" \
+              "${{ steps.tarball.outputs.path }}.sha256"
+          fi
 
   homebrew:
     needs: release
     runs-on: ubuntu-latest
-    # Skipped automatically until HOMEBREW_TAP_TOKEN exists, so the first
-    # release can ship before the token is created.
-    if: ${{ github.event_name == 'push' }}
+    # No event condition: a workflow_dispatch re-release must be able to bump the
+    # formula, which is the main reason to re-run at all. The token gate below
+    # already skips the job cleanly when HOMEBREW_TAP_TOKEN is absent.
     steps:
       - name: Check for the tap token
         id: gate
@@ -164,12 +173,14 @@ jobs:
         env:
           VERSION: ${{ needs.release.outputs.version }}
         run: |
-          if git diff --quiet; then
+          # Stage FIRST: `git diff --quiet` does not see untracked files, so a
+          # brand-new formula looked unchanged and the bump was silently skipped.
+          git add Formula/codex-accounts.rb
+          if git diff --cached --quiet; then
             echo "formula already current"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/codex-accounts.rb
           git commit -m "codex-accounts ${VERSION}"
           git push
