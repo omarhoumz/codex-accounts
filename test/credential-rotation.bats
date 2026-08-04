@@ -295,13 +295,7 @@ EOF
 @test "the running-codex refusal names the pids" {
   two_accounts
 
-  # A fake pgrep that reports codex as running, with known pids.
-  cat > "$BATS_TEST_TMPDIR/stub-bin/pgrep" <<'EOF2'
-#!/usr/bin/env bash
-if [ "$1" = "-x" ] && [ "$2" = "codex" ]; then printf '31337\n31338\n'; exit 0; fi
-exit 1
-EOF2
-  chmod +x "$BATS_TEST_TMPDIR/stub-bin/pgrep"
+  stub_pgrep_codex 31337 31338
 
   run "$SWITCH" use personal
   [ "$status" -eq 1 ]
@@ -313,12 +307,7 @@ EOF2
 
 @test "--force still overrides the running-codex interlock" {
   two_accounts
-  cat > "$BATS_TEST_TMPDIR/stub-bin/pgrep" <<'EOF2'
-#!/usr/bin/env bash
-if [ "$1" = "-x" ] && [ "$2" = "codex" ]; then printf '31337\n'; exit 0; fi
-exit 1
-EOF2
-  chmod +x "$BATS_TEST_TMPDIR/stub-bin/pgrep"
+  stub_pgrep_codex 31337
 
   run "$SWITCH" use personal --force
   [ "$status" -eq 0 ]

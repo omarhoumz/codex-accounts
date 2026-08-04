@@ -19,11 +19,39 @@ setup_env() {
   export PATH="$BATS_TEST_TMPDIR/stub-bin:$PATH"
   mkdir -p "$BATS_TEST_TMPDIR/stub-bin"
 
+  # The switch interlock asks pgrep whether codex is running. Without a stub the
+  # suite reads the REAL host, so every `use` test fails whenever the developer
+  # happens to have a Codex session open - and would be flaky in CI too. Default
+  # to "nothing running"; the interlock tests install their own pgrep.
+  stub_pgrep_none
+
   export NO_COLOR=1
 
   SWITCH="$REPO_ROOT/bin/codex-switch"
   RUN="$REPO_ROOT/bin/codex-run"
   export SWITCH RUN
+}
+
+# A pgrep that reports no codex process, so the interlock stays out of the way.
+# Other queries fall through to the real pgrep.
+stub_pgrep_none() {
+  cat > "$BATS_TEST_TMPDIR/stub-bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = "-x" ] && [ "$2" = "codex" ]; then exit 1; fi
+exec /usr/bin/pgrep "$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/stub-bin/pgrep"
+}
+
+# A pgrep that reports codex running with the given pids.
+stub_pgrep_codex() {
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'if [ "$1" = "-x" ] && [ "$2" = "codex" ]; then\n'
+    for pid in "$@"; do printf '  echo %s\n' "$pid"; done
+    printf '  exit 0\nfi\nexit 1\n'
+  } > "$BATS_TEST_TMPDIR/stub-bin/pgrep"
+  chmod +x "$BATS_TEST_TMPDIR/stub-bin/pgrep"
 }
 
 # An OAuth/ChatGPT-style auth.json: the credential lives at .tokens.access_token.
