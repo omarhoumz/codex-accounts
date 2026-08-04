@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+#
+# codex-switch - swap which saved account the single ~/.codex home is signed in as.
+#
+# Binds by symlink rather than copy: ~/.codex/auth.json becomes a link into
+# ~/.codex-accounts/<name>/auth.json, so when Codex refreshes the OAuth token it
+# writes straight through into the account's own file. A copy-based swapper
+# leaves the saved copy holding a token that has since been rotated away.
+#
+# For running two accounts at the same time, use codex-run instead.
+
+set -eu
+
+# Resolve through the symlink install.sh creates, so the library is found
+# relative to the real script rather than to ~/.local/bin.
+self="$0"
+guard=0
+while [ -L "$self" ]; do
+  guard=$((guard + 1))
+  [ "$guard" -gt 40 ] && { echo "error: symlink loop resolving $0" >&2; exit 1; }
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self="$link" ;;
+    *)  self="$(dirname "$self")/$link" ;;
+  esac
+done
+here="$(cd "$(dirname "$self")" && pwd -P)"
+
+# shellcheck source=../lib/common.sh
+. "$here/../lib/common.sh"
+
+usage() {
+  cat <<EOF
+${C_BOLD}codex-switch${C_RESET} - switch the active Codex account
+
+${C_BOLD}USAGE${C_RESET}
+  codex-switch <command> [options]
+
+${C_BOLD}COMMANDS${C_RESET}
+  save <name> [--force]   Save the currently signed-in account, then activate it
+  use <name> [--force]    Make <name> the active account
+  list                    List saved accounts with sign-in mode and health
+  which                   Print the active account name
+  check <name> [--deep]   Health-check one account (--deep asks Codex itself)
+  rm <name> [--yes]       Delete a saved account
+  restore                 Restore the original auth.json from its backup
+  help                    Show this help
+
+${C_BOLD}OPTIONS${C_RESET}
+  --force   Skip the safety checks (overwrite, unhealthy credential, Codex running)
+  --deep    Verify against Codex with 'codex login status' (requires network)
+  --yes     Do not prompt for confirmation
+  -h        Show this help
+
+${C_BOLD}GETTING STARTED${C_RESET}
+  codex login                 # sign in as your first account
+  codex-switch save personal
+  codex logout && codex login # sign in as the second
+  codex-switch save work
+  codex-switch use personal
+
+${C_BOLD}FILES${C_RESET}
+  $CODEX_ACCOUNTS_DIR/          saved accounts
+  $CODEX_LIVE_AUTH   symlink to the active account
+  $CODEX_LIVE_AUTH.bak   backup of the pre-existing credential
+
+Version $CODEX_ACCOUNTS_VERSION
+EOF
+}
+
+# --------------------------------------------------------------------------
+# save
+# --------------------------------------------------------------------------
+
+cmd_save() {
+  name=""; force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1 ;;
+      -*)      die "unknown option for save: $1" ;;
+      *)       [ -n "$name" ] && die "save takes one account name"; name="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$name" ] || die "usage: codex-switch save <name>"
+  validate_name "$name"
+
+  [ -e "$CODEX_LIVE_AUTH" ] || die "not signed in - no $CODEX_LIVE_AUTH
+  run 'codex login' first, then save the result under a name"
+
+  # If the live auth.json still links into the store, we would be copying some
+  # other account's credential under a new name - almost never the intent.
+  #
+  # Deliberately linked_account and not current_account: after a genuine
+  # `codex logout && codex login` the live file is a new regular file, and the
+  # stale marker must not block saving it.
+  if active=$(linked_account) && [ "$active" != "$name" ] && [ "$force" -eq 0 ]; then
+    die "the live credential belongs to account '$active', not '$name'
+  saving now would copy '$active' credential into '$name'
+  to add a genuinely different account:  codex logout && codex login
+  to copy '$active' anyway:              codex-switch save $name --force"
+  fi
+
+  if account_exists "$name" && [ "$force" -eq 0 ]; then
+    die "account '$name' already exists - pass --force to overwrite it"
+  fi
+
+  status=$(health_status "$CODEX_LIVE_AUTH") || {
+    [ "$force" -eq 1 ] || die "refusing to save an unhealthy credential: $(health_explain "$status")
+  pass --force to save it anyway"
+    warn "saving an unhealthy credential: $(health_explain "$status")"
+  }
+
+  ensure_store
+  backup_live_auth
+
+  dir=$(account_dir "$name")
+  mkdir -p "$dir" || die "cannot create $dir"
+  harden_dir "$dir"
+
+  # cp dereferences a symlink, which is what we want: store the content, never a
+  # link back into the live home.
+  cp "$CODEX_LIVE_AUTH" "$dir/auth.json.tmp" || die "cannot read $CODEX_LIVE_AUTH"
+  mv "$dir/auth.json.tmp" "$dir/auth.json"
+  harden_file "$dir/auth.json"
+  link_shared_config "$dir"
+
+  info "${C_GREEN}saved${C_RESET} $name ($(auth_mode "$dir/auth.json"))"
+
+  # Activate immediately. The content is identical, and linking now means any
+  # subsequent token refresh lands in the account file instead of drifting.
+  activate "$name"
+}
+
+# --------------------------------------------------------------------------
+# use
+# --------------------------------------------------------------------------
+
+# Point the live auth.json at an account. Shared by `save` and `use`.
+activate() {
+  name="$1"
+  dir=$(account_dir "$name")
+
+  mkdir -p "$CODEX_LIVE_HOME" || die "cannot create $CODEX_LIVE_HOME"
+  backup_live_auth
+
+  ln -sfn "$dir/auth.json" "$CODEX_LIVE_AUTH" || die "cannot link $CODEX_LIVE_AUTH"
+  harden_file "$dir/auth.json"
+  set_current "$name"
+
+  info "${C_GREEN}active:${C_RESET} ${C_BOLD}$name${C_RESET} ${C_DIM}($CODEX_LIVE_AUTH -> $dir/auth.json)${C_RESET}"
+}
+
+cmd_use() {
+  name=""; force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1 ;;
+      -*)      die "unknown option for use: $1" ;;
+      *)       [ -n "$name" ] && die "use takes one account name"; name="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$name" ] || die "usage: codex-switch use <name>"
+  validate_name "$name"
+  require_account "$name"
+
+  if [ "$force" -eq 0 ] && codex_is_running; then
+    die "codex is currently running
+  it rewrites auth.json on token refresh and would undo this switch
+  quit it first, or pass --force"
+  fi
+
+  status=$(health_status "$(account_auth "$name")") || {
+    [ "$force" -eq 1 ] || die "'$name' has an unhealthy credential: $(health_explain "$status")
+  fix it with:  CODEX_HOME=$(account_dir "$name") codex login
+  or switch anyway with --force"
+    warn "activating an unhealthy account: $(health_explain "$status")"
+  }
+
+  activate "$name"
+}
+
+# --------------------------------------------------------------------------
+# list / which / check
+# --------------------------------------------------------------------------
+
+cmd_list() {
+  accounts=$(list_accounts)
+  [ -n "$accounts" ] || {
+    info "no accounts saved yet"
+    info "${C_DIM}sign in with 'codex login', then run 'codex-switch save <name>'${C_RESET}"
+    return 0
+  }
+
+  active=$(current_account 2>/dev/null) || active=""
+
+  printf '%s  %-16s %-9s %s%s\n' "$C_DIM" "ACCOUNT" "MODE" "HEALTH" "$C_RESET"
+  echo "$accounts" | while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    auth=$(account_auth "$name")
+    status=$(health_status "$auth") || true
+    mode=$(auth_mode "$auth")
+
+    if [ "$status" = "ok" ]; then
+      shown="${C_GREEN}ok${C_RESET}"
+    else
+      shown="${C_RED}$status${C_RESET}"
+    fi
+
+    if [ "$name" = "$active" ]; then
+      printf '%s* %-16s%s %-9s %s\n' "$C_BOLD" "$name" "$C_RESET" "$mode" "$shown"
+    else
+      printf '  %-16s %-9s %s\n' "$name" "$mode" "$shown"
+    fi
+  done
+}
+
+cmd_which() {
+  if active=$(current_account 2>/dev/null); then
+    printf '%s\n' "$active"
+    return 0
+  fi
+  info "no account is active"
+  return 1
+}
+
+cmd_check() {
+  name=""; deep=0; endopts=0
+  while [ $# -gt 0 ]; do
+    if [ "$endopts" -eq 0 ]; then
+      case "$1" in
+        --)     endopts=1; shift; continue ;;
+        --deep) deep=1; shift; continue ;;
+        -*)     die "unknown option for check: $1
+  if that is really an account name, pass it after '--'" ;;
+      esac
+    fi
+    [ -n "$name" ] && die "check takes one account name"
+    name="$1"
+    shift
+  done
+  [ -n "$name" ] || die "usage: codex-switch check <name> [--deep]"
+  validate_name "$name"
+  require_account "$name"
+
+  auth=$(account_auth "$name")
+  rc=0
+  status=$(health_status "$auth") || rc=1
+  printf '%-12s %s\n' "structure:" "$(health_explain "$status")"
+
+  if [ "$deep" -eq 1 ]; then
+    dstatus=$(health_deep "$(account_dir "$name")") || rc=1
+    printf '%-12s %s\n' "codex:" "$(health_explain "$dstatus")"
+  fi
+
+  return $rc
+}
+
+# --------------------------------------------------------------------------
+# rm / restore
+# --------------------------------------------------------------------------
+
+cmd_rm() {
+  name=""; assume_yes=0; force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes|-y) assume_yes=1 ;;
+      --force)  force=1 ;;
+      -*)       die "unknown option for rm: $1" ;;
+      *)        [ -n "$name" ] && die "rm takes one account name"; name="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$name" ] || die "usage: codex-switch rm <name>"
+  validate_name "$name"
+  require_account "$name"
+
+  # Deleting the active account would leave ~/.codex/auth.json dangling.
+  if active=$(current_account 2>/dev/null) && [ "$active" = "$name" ] && [ "$force" -eq 0 ]; then
+    die "'$name' is the active account - switch away first, or pass --force"
+  fi
+
+  if [ "$assume_yes" -eq 0 ]; then
+    printf "delete account '%s' and its saved credential? [y/N] " "$name"
+    read -r reply || reply=""
+    case "$reply" in
+      y|Y|yes|YES) ;;
+      *) info "cancelled"; return 0 ;;
+    esac
+  fi
+
+  rm -rf "$(account_dir "$name")"
+
+  # Clean up a now-dangling link if we just removed what it pointed at.
+  if [ -L "$CODEX_LIVE_AUTH" ] && [ ! -e "$CODEX_LIVE_AUTH" ]; then
+    rm -f "$CODEX_LIVE_AUTH"
+    clear_current
+    warn "removed the dangling $CODEX_LIVE_AUTH - no account is active now"
+  fi
+
+  info "${C_GREEN}removed${C_RESET} $name"
+}
+
+cmd_restore() {
+  [ -f "$CODEX_LIVE_AUTH.bak" ] || die "no backup at $CODEX_LIVE_AUTH.bak"
+  rm -f "$CODEX_LIVE_AUTH"
+  cp -p "$CODEX_LIVE_AUTH.bak" "$CODEX_LIVE_AUTH" || die "restore failed"
+  harden_file "$CODEX_LIVE_AUTH"
+  clear_current
+  info "${C_GREEN}restored${C_RESET} $CODEX_LIVE_AUTH from backup"
+  info "${C_DIM}saved accounts were left untouched${C_RESET}"
+}
+
+# --------------------------------------------------------------------------
+
+main() {
+  [ $# -gt 0 ] || { usage; exit 1; }
+  cmd="$1"; shift
+  case "$cmd" in
+    save)             cmd_save "$@" ;;
+    use|switch)       cmd_use "$@" ;;
+    list|ls)          cmd_list "$@" ;;
+    which|current)    cmd_which "$@" ;;
+    check)            cmd_check "$@" ;;
+    rm|remove|delete) cmd_rm "$@" ;;
+    restore)          cmd_restore "$@" ;;
+    help|-h|--help)   usage ;;
+    --version|-V)     printf 'codex-switch %s\n' "$CODEX_ACCOUNTS_VERSION" ;;
+    *)                printf '%serror:%s unknown command: %s\n\n' "$C_RED" "$C_RESET" "$cmd" >&2
+                      usage >&2; exit 1 ;;
+  esac
+}
+
+main "$@"

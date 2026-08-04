@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Lint
+        run: shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh
+
+  test:
+    name: bats (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install bats
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            brew install bats-core
+          else
+            sudo apt-get update && sudo apt-get install -y bats
+          fi
+
+      # macOS runners still default to bash 3.2, which is the version the
+      # scripts target. Record it so a future runner image change is visible.
+      - name: Report bash version
+        run: bash --version | head -1
+
+      - name: Run tests
+        run: bats test/
+
+  test-no-jq:
+    name: bats without jq or python3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install bats
+        run: sudo apt-get update && sudo apt-get install -y bats
+
+      # The JSON helpers degrade jq -> python3 -> grep. Only this job exercises
+      # the last fallback, which is what a minimal container actually hits.
+      - name: Hide jq and python3
+        run: |
+          sudo mv "$(command -v jq)" /opt/jq.hidden 2>/dev/null || true
+          for p in $(command -v python3 || true); do sudo mv "$p" "/opt/$(basename "$p").hidden" || true; done
+          ! command -v jq
+          ! command -v python3
+
+      - name: Run tests
+        run: bats test/
+
+  install-roundtrip:
+    name: install/uninstall (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      # Deliberately does not install codex: installing the manager must never
+      # require the thing it manages.
+      - name: Install to a scratch prefix
+        run: |
+          ./install.sh --prefix "$RUNNER_TEMP/bin"
+          test -L "$RUNNER_TEMP/bin/codex-switch"
+          test -L "$RUNNER_TEMP/bin/codex-run"
+
+      - name: Installed tools resolve their library through the symlink
+        run: |
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          codex-switch --version
+          codex-run --version
+          codex-switch list
+
+      - name: Save and switch against a scratch home
+        env:
+          CODEX_LIVE_HOME: ${{ runner.temp }}/fakehome
+          CODEX_ACCOUNTS_DIR: ${{ runner.temp }}/fakeaccounts
+        run: |
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          mkdir -p "$CODEX_LIVE_HOME"
+          printf '{"auth_mode":"apikey","OPENAI_API_KEY":"sk-fake-ci"}\n' > "$CODEX_LIVE_HOME/auth.json"
+          codex-switch save ci
+          test "$(codex-switch which)" = "ci"
+          codex-switch check ci
+
+      - name: Uninstall leaves nothing behind
+        run: |
+          ./install.sh --prefix "$RUNNER_TEMP/bin" --uninstall
+          test ! -e "$RUNNER_TEMP/bin/codex-switch"
+          test ! -e "$RUNNER_TEMP/bin/codex-run"

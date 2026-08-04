@@ -1,0 +1,157 @@
+name: Release
+
+# Push a version tag to cut a release:
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# Builds a source tarball, publishes a GitHub Release, then updates the formula
+# in omarhoumz/homebrew-tap so `brew upgrade` picks it up.
+#
+# cargo-dist handles this for the Rust tools in this account, but it cannot
+# release a shell project, hence the hand-written workflow. It only ever writes
+# Formula/codex-accounts.rb, so it cannot collide with the formulae dist
+# force-pushes for other tools.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to re-release"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha256: ${{ steps.tarball.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Resolve version
+        id: meta
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      # A release that ships broken scripts is worse than no release.
+      - name: Verify before publishing
+        run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck bats
+          shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh
+          bats test/
+
+      - name: Version in the code matches the tag
+        run: |
+          declared=$(sed -n 's/^CODEX_ACCOUNTS_VERSION="\(.*\)"$/\1/p' lib/common.sh)
+          expected="${{ steps.meta.outputs.version }}"
+          if [ "$declared" != "$expected" ]; then
+            echo "::error::lib/common.sh declares $declared but the tag is $expected"
+            exit 1
+          fi
+
+      - name: Build tarball
+        id: tarball
+        run: |
+          tag="${{ steps.meta.outputs.tag }}"
+          name="codex-accounts-${{ steps.meta.outputs.version }}"
+          git archive --format=tar.gz --prefix="$name/" -o "$name.tar.gz" "$tag"
+          sha=$(sha256sum "$name.tar.gz" | cut -d' ' -f1)
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "path=$name.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "$sha  $name.tar.gz" | tee "$name.tar.gz.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.meta.outputs.tag }}" \
+            --title "${{ steps.meta.outputs.tag }}" \
+            --generate-notes \
+            "${{ steps.tarball.outputs.path }}" \
+            "${{ steps.tarball.outputs.path }}.sha256"
+
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    # Skipped automatically until HOMEBREW_TAP_TOKEN exists, so the first
+    # release can ship before the token is created.
+    if: ${{ github.event_name == 'push' }}
+    steps:
+      - name: Check for the tap token
+        id: gate
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set - skipping the formula bump"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout the tap
+        if: steps.gate.outputs.ok == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: omarhoumz/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Write the formula
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          mkdir -p tap/Formula
+          cat > tap/Formula/codex-accounts.rb <<EOF
+          class CodexAccounts < Formula
+            desc "Manage multiple OpenAI Codex CLI accounts"
+            homepage "https://github.com/omarhoumz/codex-accounts"
+            url "https://github.com/omarhoumz/codex-accounts/archive/refs/tags/v${VERSION}.tar.gz"
+            sha256 "${SHA256}"
+            license "MIT"
+
+            def install
+              libexec.install "lib"
+              libexec.install "bin" => "tools"
+              # The scripts source ../lib/common.sh relative to their own real
+              # path, so the bin/ and lib/ pair has to stay adjacent in libexec.
+              bin.install_symlink libexec/"tools/codex-switch"
+              bin.install_symlink libexec/"tools/codex-run"
+            end
+
+            test do
+              assert_match "codex-switch", shell_output("#{bin}/codex-switch --version")
+              assert_match "codex-run", shell_output("#{bin}/codex-run --version")
+              assert_match "no accounts saved yet",
+                           shell_output("CODEX_ACCOUNTS_DIR=#{testpath}/acc #{bin}/codex-switch list")
+            end
+          end
+          EOF
+
+      - name: Commit the bump
+        if: steps.gate.outputs.ok == 'true'
+        working-directory: tap
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          if git diff --quiet; then
+            echo "formula already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/codex-accounts.rb
+          git commit -m "codex-accounts ${VERSION}"
+          git push

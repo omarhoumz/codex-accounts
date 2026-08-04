@@ -1,0 +1,11 @@
+# Never let a real credential near the repository.
+auth.json
+auth.json.bak
+*.bak
+.current
+.codex-accounts/
+
+# Local scratch
+*.tar.gz
+*.sha256
+.DS_Store

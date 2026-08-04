@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+#
+# codex-run - run Codex as a named account in an isolated home.
+#
+# Sets CODEX_HOME to the account's directory, which redirects everything Codex
+# keeps locally: credentials, sessions, history, logs, MCP state. Two accounts
+# can therefore run in two terminals at once without touching each other.
+#
+# config.toml is deliberately NOT isolated - each account symlinks the shared
+# one, so settings are edited in a single place. Drop a real config.toml into an
+# account directory to override it for that account only.
+#
+# For one account at a time in the normal ~/.codex home, use codex-switch.
+
+set -eu
+
+# Resolve through the symlink install.sh creates, so the library is found
+# relative to the real script rather than to ~/.local/bin.
+self="$0"
+guard=0
+while [ -L "$self" ]; do
+  guard=$((guard + 1))
+  [ "$guard" -gt 40 ] && { echo "error: symlink loop resolving $0" >&2; exit 1; }
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self="$link" ;;
+    *)  self="$(dirname "$self")/$link" ;;
+  esac
+done
+here="$(cd "$(dirname "$self")" && pwd -P)"
+
+# shellcheck source=../lib/common.sh
+. "$here/../lib/common.sh"
+
+usage() {
+  cat <<EOF
+${C_BOLD}codex-run${C_RESET} - run Codex as a named account, isolated from the others
+
+${C_BOLD}USAGE${C_RESET}
+  codex-run <account> [codex arguments...]
+  codex-run --list
+  codex-run --init <account>
+
+${C_BOLD}OPTIONS${C_RESET}
+  --list          List accounts available to run
+  --init <name>   Create an empty account home and sign in to it
+  -h, --help      Show this help
+
+${C_BOLD}EXAMPLES${C_RESET}
+  codex-run work                      # interactive session as 'work'
+  codex-run work exec "fix the build" # arguments pass straight through
+  codex-run personal --model gpt-5
+
+${C_BOLD}FIRST USE${C_RESET}
+  An account created by 'codex-switch save' already carries a credential.
+  To set up a fresh one that has never been signed in:
+
+    codex-run --init work
+
+${C_BOLD}CONCURRENCY${C_RESET}
+  Separate terminals, separate accounts, at the same time:
+
+    Terminal 1:  codex-run personal
+    Terminal 2:  codex-run work
+
+  Each keeps its own sessions and logs, so 'codex resume' inside one never
+  shows the other's history.
+
+${C_BOLD}FILES${C_RESET}
+  $CODEX_ACCOUNTS_DIR/<account>/   the account's CODEX_HOME
+
+Version $CODEX_ACCOUNTS_VERSION
+EOF
+}
+
+cmd_list() {
+  accounts=$(list_accounts)
+  [ -n "$accounts" ] || {
+    info "no accounts saved yet"
+    info "${C_DIM}create one with 'codex-run --init <name>' or 'codex-switch save <name>'${C_RESET}"
+    return 0
+  }
+  echo "$accounts" | while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    status=$(health_status "$(account_auth "$name")") || true
+    if [ "$status" = "ok" ]; then
+      printf '  %-16s %s%s%s\n' "$name" "$C_GREEN" "ready" "$C_RESET"
+    else
+      printf '  %-16s %s%s%s\n' "$name" "$C_YELLOW" "$status" "$C_RESET"
+    fi
+  done
+}
+
+cmd_init() {
+  name="${1:-}"
+  [ -n "$name" ] || die "usage: codex-run --init <account>"
+  validate_name "$name"
+  require_codex_installed
+
+  ensure_store
+  dir=$(account_dir "$name")
+
+  if [ -e "$(account_auth "$name")" ]; then
+    die "'$name' already has a credential - run 'codex-run $name' to use it"
+  fi
+
+  mkdir -p "$dir" || die "cannot create $dir"
+  harden_dir "$dir"
+  link_shared_config "$dir"
+
+  info "signing in to ${C_BOLD}$name${C_RESET} ${C_DIM}(CODEX_HOME=$dir)${C_RESET}"
+  CODEX_HOME="$dir" codex login || die "login failed - '$name' left without a credential"
+
+  # Codex writes auth.json world-readable; tighten it the moment it exists.
+  harden_file "$(account_auth "$name")"
+  info "${C_GREEN}ready${C_RESET} - run it with: codex-run $name"
+}
+
+main() {
+  [ $# -gt 0 ] || { usage; exit 1; }
+
+  case "$1" in
+    -h|--help)    usage; exit 0 ;;
+    --list|-l)    cmd_list; exit 0 ;;
+    --init)       shift; cmd_init "$@"; exit 0 ;;
+    --version|-V) printf 'codex-run %s\n' "$CODEX_ACCOUNTS_VERSION"; exit 0 ;;
+    -*)           die "unknown option: $1 (the account name must come first)" ;;
+  esac
+
+  name="$1"; shift
+  validate_name "$name"
+  require_account "$name"
+  require_codex_installed
+
+  dir=$(account_dir "$name")
+  harden_dir "$dir"
+  link_shared_config "$dir"
+
+  # An account with no usable credential is not fatal: Codex will prompt for
+  # sign-in inside its own home, which is exactly the right recovery.
+  status=$(health_status "$(account_auth "$name")") || \
+    warn "$name: $(health_explain "$status") - Codex will ask you to sign in"
+
+  # exec so signals, exit status and terminal control belong to Codex itself.
+  CODEX_HOME="$dir" exec codex "$@"
+}
+
+main "$@"
