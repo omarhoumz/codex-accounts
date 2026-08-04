@@ -109,6 +109,22 @@ do_install() {
   command -v codex >/dev/null 2>&1 || \
     warn "codex itself is not installed - 'brew install codex' (the tools install fine without it)"
 
+  # Strongly recommended rather than automatic: it defines a shell function, so
+  # it belongs in a file the user controls, not appended to their rc by a script.
+  # A literal ~ is intended here: this is a path for the user to read, not one
+  # for the script to resolve.
+  # shellcheck disable=SC2088
+  case "${SHELL##*/}" in
+    zsh) rcfile='~/.zshrc' ;;
+    *)   rcfile='~/.bashrc' ;;
+  esac
+
+  printf '\n%sRecommended%s - guard against a bare '\''codex login'\'' breaking your accounts:\n' \
+    "$C_BOLD" "$C_RESET"
+  printf '  add to your %s:\n\n    source %s/shell/codex-accounts.sh\n\n' "$rcfile" "$repo"
+  printf '  %sit redirects codex login/logout to codex-switch; without it, a login\n' "$C_DIM"
+  printf '  writes through the active symlink and overwrites another account.%s\n' "$C_RESET"
+
   printf '\nnext: %scodex-switch --help%s\n' "$C_BOLD" "$C_RESET"
 }
 

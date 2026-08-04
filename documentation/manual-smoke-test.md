@@ -73,6 +73,38 @@ shasum ~/.codex-accounts/personal/auth.json          # must have CHANGED
 - [ ] personal's hash changed — the fresh token was filed, not thrown away
 - [ ] `codex-switch use personal` then a `codex exec` still works, no 401
 
+### 2d. The bare `codex login` guard
+
+Requires the shell snippet sourced: `source ~/git/codex-accounts/shell/codex-accounts.sh`
+
+```sh
+codex login          # must be refused with direction to codex-switch
+codex logout         # must be refused
+codex login status   # must still work, it is read-only
+codex exec --skip-git-repo-check "reply OK" </dev/null   # passes through
+```
+
+- [ ] `codex login` prints "managed by codex-accounts" and exits non-zero
+- [ ] `codex login status` still reports who you are
+- [ ] Other subcommands are unaffected
+
+Then the detection layer, in a shell WITHOUT the snippet (a fresh terminal):
+
+```sh
+codex-switch use work
+command codex login      # sign in as personal, deliberately, through the symlink
+codex-run work           # must refuse, not launch
+codex-switch repair --yes
+```
+
+- [ ] `codex-run work` refuses with "holds a different account than when it was saved"
+- [ ] It names `personal` as the owner of that credential
+- [ ] `repair` moves the credential to `personal` and tells you to relogin `work`
+- [ ] `codex-switch relogin work` restores a working `work`
+
+This one deliberately breaks an account to prove the guard fires. Skip it if you
+would rather not spend two logins.
+
 ### 3. Switching actually changes identity
 
 ```sh

@@ -227,38 +227,6 @@ account_for_id() {
   return 1
 }
 
-# The newest timestamped backup holding a credential for this account_id, if it
-# is newer than `since`. Prints "<path>\t<last_refresh>".
-#
-# This is what detects the situation that caused the original bug: a later login
-# for an account happened somewhere else, so the stored copy is already dead
-# server-side even though it is structurally perfect.
-newest_backup_for_id() {
-  _nbi_id="$1"
-  _nbi_since="$2"
-  [ -n "$_nbi_id" ] || return 1
-  _nbi_best=""
-  _nbi_best_at="$_nbi_since"
-
-  for _nbi_bak in "$CODEX_LIVE_HOME"/auth.json.*.bak; do
-    [ -f "$_nbi_bak" ] || continue
-    [ "$(auth_account_id "$_nbi_bak")" = "$_nbi_id" ] || continue
-    _nbi_at=$(auth_last_refresh "$_nbi_bak")
-    [ -n "$_nbi_at" ] || continue
-    # ISO-8601 sorts lexically, so > is a real time comparison here.
-    case "$_nbi_at" in
-      "$_nbi_best_at") continue ;;
-    esac
-    if [ "$_nbi_at" \> "$_nbi_best_at" ]; then
-      _nbi_best="$_nbi_bak"
-      _nbi_best_at="$_nbi_at"
-    fi
-  done
-
-  [ -n "$_nbi_best" ] || return 1
-  printf '%s\t%s\n' "$_nbi_best" "$_nbi_best_at"
-}
-
 # Which sign-in an auth.json represents: chatgpt, apikey, or unknown.
 #
 # Codex writes an explicit "auth_mode" field, but it is not guaranteed to be
@@ -434,6 +402,180 @@ backup_live_auth() {
   harden_file "$CODEX_LIVE_AUTH.$_bl_stamp.bak"
 }
 
+# ---------------------------------------------------------------------------
+# Account metadata - the identity ground truth
+#
+# account_id is read FROM the credential, so it cannot detect that the credential
+# itself was swapped. A bare `codex login` writes straight through the active
+# symlink, replacing one account's stored credential with another account's, and
+# nothing in the file disagrees with itself afterwards.
+#
+# So the account_id observed at save time is recorded separately, in account.json.
+# A later mismatch is proof the credential was replaced by a different account's.
+# ---------------------------------------------------------------------------
+
+account_meta() { printf '%s\n' "$CODEX_ACCOUNTS_DIR/$1/account.json"; }
+
+write_account_meta() {
+  _wam_meta=$(account_meta "$1")
+  _wam_id=$(auth_account_id "$(account_auth "$1")")
+  [ -n "$_wam_id" ] || return 0          # API-key credentials have no identity
+  printf '{\n  "account_id": "%s",\n  "recorded_at": "%s"\n}\n' \
+    "$_wam_id" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$_wam_meta"
+  harden_file "$_wam_meta"
+}
+
+meta_account_id() {
+  _mai_meta=$(account_meta "$1")
+  [ -f "$_mai_meta" ] || return 1
+  _mai_id=$(auth_account_id_from_meta "$_mai_meta")
+  [ -n "$_mai_id" ] || return 1
+  printf '%s\n' "$_mai_id"
+}
+
+# account.json stores account_id at the top level, not nested under .tokens.
+auth_account_id_from_meta() {
+  case "$(_json_backend)" in
+    jq)
+      jq -r '(.account_id // "")' "$1" 2>/dev/null || true ;;
+    python3)
+      python3 -c '
+import json,sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+print((d.get("account_id") or "") if isinstance(d, dict) else "")' "$1" 2>/dev/null || true ;;
+    grep)
+      grep -o '"account_id"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" 2>/dev/null \
+        | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' ;;
+  esac
+}
+
+# Trust on first use: accounts saved before metadata existed get their current
+# identity recorded, so drift is detected from here on. Documented in the README,
+# because it does mean a store already contaminated is blessed as correct.
+ensure_account_meta() {
+  meta_account_id "$1" >/dev/null 2>&1 && return 0
+  write_account_meta "$1"
+}
+
+# ---------------------------------------------------------------------------
+# Preflight
+#
+# Two failure modes are detectable offline, and both used to surface as an
+# HTTP 401 from deep inside Codex's MCP startup instead of as an error here.
+# ---------------------------------------------------------------------------
+
+# Does the stored credential still belong to the account it was saved as?
+identity_drift() {
+  _id_auth=$(account_auth "$1")
+  [ -f "$_id_auth" ] || return 1
+  _id_expected=$(meta_account_id "$1") || return 1
+  _id_actual=$(auth_account_id "$_id_auth")
+  [ -n "$_id_actual" ] || return 1
+  [ "$_id_expected" = "$_id_actual" ] && return 1
+  printf '%s\t%s\n' "$_id_expected" "$_id_actual"
+}
+
+# Any newer credential for the same account, anywhere we can see: the shared
+# home, a backup, or another account directory. Its existence means a later login
+# happened, which invalidated this copy server-side.
+#
+# Prints "<where>\t<its last_refresh>".
+newer_credential_for_id() {
+  _ncf_id="$1"
+  _ncf_since="$2"
+  # Captured before the `set --` below reuses the positional parameters as a
+  # portable array of candidate files.
+  _ncf_skip="${3:-}"
+  [ -n "$_ncf_id" ] && [ -n "$_ncf_since" ] || return 1
+  _ncf_best=""
+  _ncf_at="$_ncf_since"
+
+  # The shared home, but only as a real file - a symlink is an account file we
+  # are already looking at directly.
+  if [ -f "$CODEX_LIVE_AUTH" ] && [ ! -L "$CODEX_LIVE_AUTH" ]; then
+    set -- "$CODEX_LIVE_AUTH"
+  else
+    set --
+  fi
+  for _ncf_bak in "$CODEX_LIVE_HOME"/auth.json.*.bak; do
+    [ -f "$_ncf_bak" ] && set -- "$@" "$_ncf_bak"
+  done
+  for _ncf_other in $(list_accounts); do
+    [ "$_ncf_other" = "$_ncf_skip" ] && continue
+    _ncf_oauth=$(account_auth "$_ncf_other")
+    [ -f "$_ncf_oauth" ] && set -- "$@" "$_ncf_oauth"
+  done
+
+  for _ncf_f in "$@"; do
+    [ "$(auth_account_id "$_ncf_f")" = "$_ncf_id" ] || continue
+    _ncf_f_at=$(auth_last_refresh "$_ncf_f")
+    [ -n "$_ncf_f_at" ] || continue
+    if [ "$_ncf_f_at" \> "$_ncf_at" ]; then
+      _ncf_best="$_ncf_f"
+      _ncf_at="$_ncf_f_at"
+    fi
+  done
+
+  [ -n "$_ncf_best" ] || return 1
+  printf '%s\t%s\n' "$_ncf_best" "$_ncf_at"
+}
+
+# Gate an account before Codex is launched with it. Prints an actionable error
+# and returns 1 when the credential cannot be trusted.
+#
+# Offline only, by design: identity drift and supersession are both locally
+# provable, and every launch paying for a network round-trip is not worth it.
+# A token revoked with no local evidence still fails at runtime - `check --deep`
+# is there for when that is the question.
+preflight_account() {
+  _pf_name="$1"
+  ensure_account_meta "$_pf_name"
+
+  if _pf_drift=$(identity_drift "$_pf_name"); then
+    _pf_want=$(printf '%s' "$_pf_drift" | cut -f1)
+    _pf_got=$(printf '%s' "$_pf_drift" | cut -f2)
+    printf '%serror:%s '\''%s'\'' holds a different account than when it was saved\n' \
+      "$C_RED" "$C_RESET" "$_pf_name" >&2
+    printf '  expected %s\n  found    %s\n' "$_pf_want" "$_pf_got" >&2
+    if _pf_owner=$(account_for_meta_id "$_pf_got"); then
+      printf '  that credential belongs to '\''%s'\''\n' "$_pf_owner" >&2
+    fi
+    printf '  most likely a bare '\''codex login'\'' wrote through the active symlink\n' >&2
+    printf '  fix:  codex-switch repair\n' >&2
+    return 1
+  fi
+
+  _pf_auth=$(account_auth "$_pf_name")
+  _pf_id=$(auth_account_id "$_pf_auth")
+  _pf_at=$(auth_last_refresh "$_pf_auth")
+  if [ -n "$_pf_id" ] && [ -n "$_pf_at" ] && \
+     _pf_newer=$(newer_credential_for_id "$_pf_id" "$_pf_at" "$_pf_name"); then
+    _pf_where=$(printf '%s' "$_pf_newer" | cut -f1)
+    _pf_when=$(printf '%s' "$_pf_newer" | cut -f2)
+    printf '%serror:%s '\''%s'\'' was invalidated by a later login\n' \
+      "$C_RED" "$C_RESET" "$_pf_name" >&2
+    printf '  its stored token predates a newer sign-in for the same account\n' >&2
+    printf '  stored %s, newer %s\n  seen in %s\n' "$_pf_at" "$_pf_when" "$_pf_where" >&2
+    printf '  fix:  codex-switch relogin %s\n' "$_pf_name" >&2
+    return 1
+  fi
+
+  return 0
+}
+
+# Which account RECORDED this account_id as its identity.
+account_for_meta_id() {
+  [ -n "$1" ] || return 1
+  for _afm_name in $(list_accounts); do
+    if [ "$(meta_account_id "$_afm_name" 2>/dev/null)" = "$1" ]; then
+      printf '%s\n' "$_afm_name"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Rescue a credential sitting in the shared home before it gets replaced.
 #
 # Any `codex login` leaves a REGULAR FILE at ~/.codex/auth.json. Relinking over
@@ -479,33 +621,6 @@ adopt_live_credential() {
   mv "$_alc_stored.tmp" "$_alc_stored"
   harden_file "$_alc_stored"
   info "${C_GREEN}adopted${C_RESET} the newer credential in the shared home into '${C_BOLD}$_alc_owner${C_RESET}'"
-}
-
-# Warn when the credential we are about to activate has been superseded.
-#
-# A later login for the same account, made anywhere else, invalidates this one
-# server-side. Structural health checks cannot see that; a newer copy sitting in
-# a backup is the local evidence that it happened.
-warn_if_superseded() {
-  _wis_auth=$(account_auth "$1")
-  [ -f "$_wis_auth" ] || return 0
-
-  _wis_id=$(auth_account_id "$_wis_auth")
-  [ -n "$_wis_id" ] || return 0
-  _wis_at=$(auth_last_refresh "$_wis_auth")
-  [ -n "$_wis_at" ] || return 0
-
-  _wis_found=$(newest_backup_for_id "$_wis_id" "$_wis_at") || return 0
-  _wis_path=$(printf '%s' "$_wis_found" | cut -f1)
-  _wis_newer=$(printf '%s' "$_wis_found" | cut -f2)
-
-  warn "'$1' may already be invalid - a newer credential for the same account exists
-  stored:     $_wis_at
-  superseded by: $_wis_newer
-  found in:   $_wis_path
-  a later login invalidates the earlier token server-side, so this one is
-  probably dead. verify with:  codex-switch check $1 --deep
-  if it fails, sign in again:   codex-switch login $1 --force"
 }
 
 # Each account directory doubles as a CODEX_HOME for codex-run, so it needs a

@@ -101,28 +101,124 @@ two_accounts() {
 
 # --- defect 2: detecting a stored credential that has been superseded ------
 
-@test "use warns when a backup holds a newer credential for the target account" {
+@test "use refuses a credential a later login has invalidated" {
   two_accounts
 
   # Exactly the observed situation: a later login for 'work' happened, its token
-  # was snapshotted into a backup, and the stored copy is now stale and dead.
+  # was snapshotted into a backup, and the stored copy is now dead server-side.
   fixture_chatgpt_id "$CODEX_LIVE_HOME/auth.json.20260601-120000.bak" \
     "$ACCT_B" "2026-06-01T00:00:00Z" "rt.work.v2"
 
   run "$SWITCH" use work
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"superseded"* ]]
-  [[ "$output" == *"20260601-120000"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalidated by a later login"* ]]
+  [[ "$output" == *"relogin work"* ]]
 }
 
-@test "no supersede warning when the stored credential is the newest" {
+@test "--force overrides the invalidated-credential refusal" {
+  two_accounts
+  fixture_chatgpt_id "$CODEX_LIVE_HOME/auth.json.20260601-120000.bak" \
+    "$ACCT_B" "2026-06-01T00:00:00Z" "rt.work.v2"
+
+  run "$SWITCH" use work --force
+  [ "$status" -eq 0 ]
+}
+
+@test "use proceeds when the stored credential is the newest" {
   two_accounts
   fixture_chatgpt_id "$CODEX_LIVE_HOME/auth.json.20250101-120000.bak" \
     "$ACCT_B" "2025-01-01T00:00:00Z" "rt.work.ancient"
 
   run "$SWITCH" use work
   [ "$status" -eq 0 ]
-  [[ "$output" != *"superseded"* ]]
+  [[ "$output" != *"invalidated"* ]]
+}
+
+# --- the bare `codex login` hole: contamination through the symlink --------
+
+@test "identity is recorded when an account is saved" {
+  two_accounts
+  [ -f "$CODEX_ACCOUNTS_DIR/personal/account.json" ]
+  grep -q "$ACCT_A" "$CODEX_ACCOUNTS_DIR/personal/account.json"
+}
+
+@test "codex-run refuses an account whose credential was swapped" {
+  two_accounts
+
+  # Simulate a bare `codex login` as personal while 'work' was active: it writes
+  # THROUGH the symlink, so work/auth.json now holds personal's credential.
+  fixture_chatgpt_id "$CODEX_ACCOUNTS_DIR/work/auth.json" \
+    "$ACCT_A" "2026-06-01T00:00:00Z" "rt.personal.viaSymlink"
+
+  run "$RUN" work
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"different account than when it was saved"* ]]
+  [[ "$output" == *"belongs to 'personal'"* ]]
+  [[ "$output" == *"codex-switch repair"* ]]
+  # Codex must not have been launched with the wrong identity.
+  [[ "$output" != *"stub-codex"* ]]
+}
+
+@test "use refuses an account whose credential was swapped" {
+  two_accounts
+  fixture_chatgpt_id "$CODEX_ACCOUNTS_DIR/work/auth.json" \
+    "$ACCT_A" "2026-06-01T00:00:00Z" "rt.personal.viaSymlink"
+
+  run "$SWITCH" use work
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"different account than when it was saved"* ]]
+}
+
+@test "repair re-files a swapped credential to its rightful account" {
+  two_accounts
+  fixture_chatgpt_id "$CODEX_ACCOUNTS_DIR/work/auth.json" \
+    "$ACCT_A" "2026-06-01T00:00:00Z" "rt.personal.viaSymlink"
+
+  run "$SWITCH" repair --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"moved"* ]]
+
+  # personal gets the newer credential...
+  grep -q "rt.personal.viaSymlink" "$CODEX_ACCOUNTS_DIR/personal/auth.json"
+  # ...and work is left needing a fresh sign-in rather than a wrong one.
+  [ ! -f "$CODEX_ACCOUNTS_DIR/work/auth.json" ]
+  [[ "$output" == *"relogin work"* ]]
+}
+
+@test "repair is a no-op on a healthy store" {
+  two_accounts
+  run "$SWITCH" repair --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"all accounts hold the identity they were saved with"* ]]
+  [ -f "$CODEX_ACCOUNTS_DIR/work/auth.json" ]
+}
+
+@test "accounts saved before metadata existed adopt their current identity" {
+  two_accounts
+  # An older store has no account.json at all.
+  rm -f "$CODEX_ACCOUNTS_DIR"/*/account.json
+
+  run "$SWITCH" use work
+  [ "$status" -eq 0 ]
+  [ -f "$CODEX_ACCOUNTS_DIR/work/account.json" ]
+  grep -q "$ACCT_B" "$CODEX_ACCOUNTS_DIR/work/account.json"
+}
+
+@test "relogin refreshes in place and keeps the account active" {
+  two_accounts
+  cat > "$BATS_TEST_TMPDIR/stub-bin/codex" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = "login" ]; then
+  printf '{"auth_mode":"chatgpt","tokens":{"access_token":"a","refresh_token":"rt.work.RENEWED","account_id":"$ACCT_B"},"last_refresh":"2026-09-01T00:00:00Z"}\n' > "\$CODEX_HOME/auth.json"
+fi
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/stub-bin/codex"
+
+  "$SWITCH" use work >/dev/null
+  run "$SWITCH" relogin work
+  [ "$status" -eq 0 ]
+  grep -q "rt.work.RENEWED" "$CODEX_ACCOUNTS_DIR/work/auth.json"
+  [ "$("$SWITCH" which)" = "work" ]
 }
 
 # --- the duplicate-account trap -------------------------------------------

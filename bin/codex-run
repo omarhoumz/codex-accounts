@@ -153,6 +153,13 @@ main() {
   status=$(health_status "$(account_auth "$name")") || \
     warn "$name: $(health_explain "$status") - Codex will ask you to sign in"
 
+  # A credential that is present but provably wrong IS fatal. Without this the
+  # failure appears as an HTTP 401 from inside Codex's MCP startup, which says
+  # nothing about which account is at fault or how to fix it.
+  if [ "$status" = "ok" ]; then
+    preflight_account "$name" || exit 1
+  fi
+
   # exec so signals, exit status and terminal control belong to Codex itself.
   CODEX_HOME="$dir" exec codex "$@"
 }

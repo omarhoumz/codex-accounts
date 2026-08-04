@@ -103,6 +103,56 @@ Fixes, all covered by `test/credential-rotation.bats`:
 - `save`, `login` and `codex-run --init` refuse or warn when one `account_id`
   would occupy two directories — both copies would rotate each other to death.
 
+### The bare `codex login` hole, and why detection is not enough
+
+Fixing the above left one entry point uncovered, found by walking through a
+plain-terminal sequence: `codex login` → `codex-run personal` → `codex-run work`.
+
+Measured, with a fake API key and scratch directories:
+
+```
+store/work/auth.json before:  {"OPENAI_API_KEY":"sk-WORK-original"}
+CODEX_HOME=home codex login --with-api-key   # home/auth.json -> store/work/auth.json
+store/work/auth.json after:   {"OPENAI_API_KEY":"sk-PERSONAL-newlogin"}
+symlink: intact
+```
+
+The write-through that makes the symlink correct for *refreshes* makes it wrong
+for *logins*. Signing in as one account overwrites whichever account is active,
+and the login simultaneously invalidates the signed-in account's own stored copy.
+Both accounts break, with no output. This is the likeliest origin of the original
+report.
+
+Adoption cannot help here: it triggers only when the live file is a regular file,
+and through a symlink there is nothing left to adopt — the store is already
+overwritten.
+
+Two mechanisms, because they cover different shells:
+
+- **Prevention — `shell/codex-accounts.sh`.** A `codex` shell function that
+  redirects `login`/`logout` to `codex-switch` and passes everything else through.
+  `codex login status` stays allowed, being read-only. This is the only layer that
+  stops the damage rather than reporting it. Opt-in, since it defines a shell
+  function and belongs in a file the user controls.
+- **Detection — `account.json` + preflight.** The wrapper is absent in scripts,
+  cron, and any shell that has not sourced it. So each account records the
+  `account_id` it was saved with; `preflight_account` compares it before Codex is
+  launched and refuses on a mismatch, or on any newer credential for the same
+  account. `codex-switch repair` re-files a misplaced credential to its owner.
+
+Recording identity separately is the load-bearing part. `account_id` read from
+the credential is self-consistent no matter which account wrote it, so there is
+nothing to compare against without an external record.
+
+Preflight is deliberately offline. Both detectable modes are locally provable,
+and charging every launch a network round-trip to catch a third mode — silent
+server-side revocation — is a bad trade; `check --deep` covers that on demand.
+
+Trust-on-first-use for stores predating `account.json` is a knowing compromise: it
+blesses an already-contaminated store as correct. The alternative, refusing to run
+until every account is re-verified, punishes the common case to catch the rare one.
+Called out in the README instead.
+
 **What would have prevented it:** the first version tested credential *files*
 thoroughly and the credential *lifecycle* not at all. The measurement table below
 established that a symlink survives a write, but never asked what makes a

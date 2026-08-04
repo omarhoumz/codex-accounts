@@ -47,7 +47,7 @@ jobs:
       - name: Verify before publishing
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck bats
-          shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh
+          shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh test/clean-env.sh shell/codex-accounts.sh
           bats test/
 
       - name: Version in the code matches the tag
@@ -124,11 +124,24 @@ jobs:
 
             def install
               libexec.install "lib"
+              libexec.install "shell"
               libexec.install "bin" => "tools"
               # The scripts source ../lib/common.sh relative to their own real
               # path, so the bin/ and lib/ pair has to stay adjacent in libexec.
               bin.install_symlink libexec/"tools/codex-switch"
               bin.install_symlink libexec/"tools/codex-run"
+            end
+
+            def caveats
+              <<~EOS
+                Recommended - stop a bare \`codex login\` from overwriting another account:
+
+                  source #{libexec}/shell/codex-accounts.sh
+
+                Add that to your ~/.zshrc or ~/.bashrc. Without it, signing in while an
+                account is active writes through the active symlink and invalidates the
+                stored credential of whichever account it replaces.
+              EOS
             end
 
             test do

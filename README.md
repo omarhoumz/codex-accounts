@@ -30,6 +30,26 @@ cd codex-accounts
 `./install.sh --uninstall` removes the links again. It never touches
 `~/.codex-accounts`, so saved accounts survive an uninstall.
 
+### Shell integration (recommended)
+
+Add one line to `~/.zshrc` or `~/.bashrc`:
+
+```sh
+source ~/git/codex-accounts/shell/codex-accounts.sh
+# installed via brew:  source "$(brew --prefix)/opt/codex-accounts/libexec/shell/codex-accounts.sh"
+```
+
+This wraps `codex` so that `codex login` and `codex logout` are redirected to
+`codex-switch`, with an explanation. It is the only thing that *prevents* the
+worst failure mode — see [A bare `codex login` is the
+trap](#a-bare-codex-login-is-the-trap). Everything else can only detect it after
+the damage is done.
+
+Read-only commands are unaffected: `codex login status` still works, and every
+other subcommand passes straight through. With no account store present, the
+wrapper does nothing at all, so a machine that does not use the manager behaves
+exactly like plain Codex.
+
 Requires `bash` and the [Codex CLI](https://github.com/openai/codex). `jq` is
 used when present but is not required.
 
@@ -61,7 +81,7 @@ and warns, but the browser step avoids it entirely.
 ```
   ACCOUNT          MODE      HEALTH
 * personal         chatgpt   ok
-  work             apikey    ok
+  work             chatgpt   ok
 ```
 
 Your original `~/.codex/auth.json` is backed up to `~/.codex/auth.json.bak` the
@@ -72,11 +92,13 @@ it back and leaves the store alone.
 
 ```sh
 codex-switch login work      # sign in to a new account, in its own home
+codex-switch relogin work    # sign in again to an existing account, in place
 codex-switch use work        # make 'work' the active account
 codex-switch which           # -> work
 codex-switch list            # all accounts, with health
 codex-switch check work      # validate the stored credential
 codex-switch check work --deep   # ask Codex itself whether it still works
+codex-switch repair          # re-file credentials that ended up in the wrong account
 codex-switch rm old-account
 codex-switch restore         # undo: put the original auth.json back
 ```
@@ -171,13 +193,58 @@ Three consequences, all handled:
 - **One account must not live in two directories.** Both copies rotate against
   each other until both die. `save`, `login` and `codex-run --init` all refuse or
   warn on a duplicate `account_id`.
-- **A superseded credential cannot be detected structurally.** When a backup
-  holds a newer credential for the account you are switching to, `use` warns and
-  points at it. Otherwise only `check --deep` — or a real request — can tell.
+- **A superseded credential cannot be detected structurally.** When a newer
+  credential for the same account exists anywhere we can see — the shared home, a
+  backup, another account directory — `use` and `codex-run` refuse and name it.
+  Beyond that, only `check --deep` or a real request can tell.
 
 This is also why `codex-switch` binds by symlink: a refresh writes through to the
 account file, so the stored copy stays current instead of decaying into exactly
 this failure.
+
+### A bare `codex login` is the trap
+
+The same write-through that keeps refreshes current also means a **manual**
+`codex login` lands in the active account's file. Sign in as `personal` while
+`work` is active and `work/auth.json` now holds a personal credential — symlink
+intact, no warning — while personal's *own* stored copy is invalidated by that
+very login. Two accounts broken at once.
+
+So each account records the `account_id` it was saved with, in `account.json`
+beside the credential. That is the ground truth; `account_id` read from the
+credential cannot detect that the credential itself was swapped.
+
+**What you get.** Before Codex is ever launched, `codex-run <name>` and
+`codex-switch use <name>` refuse on either detectable failure:
+
+```console
+$ codex-run work
+error: 'work' holds a different account than when it was saved
+  expected 37c74df1-d851-4686-b73e-5373a131239a
+  found    7d49d1ed-d93c-4e4e-aa0d-a0725c43b6c8
+  that credential belongs to 'personal'
+  most likely a bare 'codex login' wrote through the active symlink
+  fix:  codex-switch repair
+
+$ codex-run personal
+error: 'personal' was invalidated by a later login
+  its stored token predates a newer sign-in for the same account
+  fix:  codex-switch relogin personal
+```
+
+`codex-switch repair` moves a misfiled credential to the account that owns it
+(only if newer), clears the wrong one, and tells you which accounts need a fresh
+sign-in. `--force` overrides any of these refusals.
+
+**Both checks are offline** — identity drift and supersession are locally
+provable, and making every launch pay for a network round-trip is not worth it.
+A token revoked with no local evidence still fails at runtime; `check --deep` is
+for when that is the question.
+
+**Trust on first use.** An account saved before `account.json` existed adopts its
+current identity the next time a command touches it. That means a store already
+contaminated is blessed as correct — so if you suspect drift predates upgrading,
+run `codex-switch check <name> --deep` on each account before relying on it.
 
 **Health checks** accept either shape of credential. An API-key account's
 `auth.json` is `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-..."}` — no
@@ -202,6 +269,8 @@ Design notes and the measurements behind these choices are in
   its owning account, and anything unrecognised is backed up and reported.
 - Never lets one ChatGPT account occupy two directories, which would make both
   copies invalid.
+- Never launches Codex with a credential it can already prove is wrong or dead —
+  it refuses with the fix instead of letting it fail as an opaque 401.
 - Account names are restricted to `[A-Za-z0-9_-]`, so they cannot escape the
   store.
 - Refuses to switch to a credential that fails its health check.
@@ -211,8 +280,9 @@ Your credentials live in `~/.codex-accounts/`, never in this repository.
 ## Development
 
 ```sh
-bats test/            # 75 tests
-shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh
+bats test/            # 91 tests
+shellcheck -x -P bin:. bin/codex-switch bin/codex-run install.sh lib/common.sh \
+  test/clean-env.sh shell/codex-accounts.sh
 ./test/clean-env.sh   # end-user simulation in a Docker container
 ```
 

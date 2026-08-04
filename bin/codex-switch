@@ -38,11 +38,13 @@ ${C_BOLD}USAGE${C_RESET}
 
 ${C_BOLD}COMMANDS${C_RESET}
   login <name> [--force]  Sign in to a new account in its own home (preferred)
+  relogin <name>          Sign in again to an existing account, in place
   save <name> [--force]   Save the currently signed-in account, then activate it
   use <name> [--force]    Make <name> the active account
   list                    List saved accounts with sign-in mode and health
   which                   Print the active account name
   check <name> [--deep]   Health-check one account (--deep asks Codex itself)
+  repair [--yes]          Re-file credentials that ended up under the wrong account
   rm <name> [--yes]       Delete a saved account
   restore                 Restore the original auth.json from its backup
   help                    Show this help
@@ -139,6 +141,9 @@ cmd_save() {
   harden_file "$dir/auth.json"
   link_shared_config "$dir"
 
+  # Record the identity now, so a later swap is provable rather than invisible.
+  write_account_meta "$name"
+
   info "${C_GREEN}saved${C_RESET} $name ($(auth_mode "$dir/auth.json"))"
 
   # Activate immediately. The content is identical, and linking now means any
@@ -197,7 +202,12 @@ cmd_use() {
     warn "activating an unhealthy account: $(health_explain "$status")"
   }
 
-  warn_if_superseded "$name"
+  # Same gate codex-run applies: refuse to activate a credential we can already
+  # prove is wrong or dead, rather than let it fail as a 401 later.
+  if [ "$force" -eq 0 ]; then
+    preflight_account "$name" || exit 1
+  fi
+
   activate "$name"
 }
 
@@ -249,7 +259,110 @@ cmd_login() {
   then sign out of ChatGPT in your browser and retry"
   fi
 
+  # The identity is whatever was just signed in - that is the new ground truth.
+  rm -f "$(account_meta "$name")"
+  write_account_meta "$name"
+
   info "${C_GREEN}ready${C_RESET} - activate it with: codex-switch use $name"
+}
+
+# --------------------------------------------------------------------------
+# relogin - refresh an existing account's credential in place
+# --------------------------------------------------------------------------
+
+cmd_relogin() {
+  name="${1:-}"
+  [ -n "$name" ] || die "usage: codex-switch relogin <name>"
+  validate_name "$name"
+  require_account "$name"
+
+  was_active=0
+  if active=$(linked_account) && [ "$active" = "$name" ]; then
+    was_active=1
+  fi
+
+  cmd_login "$name" --force
+
+  # Re-point the shared home at the refreshed file if this account was active,
+  # so a relogin never silently deactivates the account you were using.
+  if [ "$was_active" -eq 1 ]; then
+    activate "$name"
+  fi
+}
+
+# --------------------------------------------------------------------------
+# repair - re-file credentials that ended up under the wrong account
+# --------------------------------------------------------------------------
+
+cmd_repair() {
+  assume_yes=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes|-y) assume_yes=1 ;;
+      *)        die "unknown option for repair: $1" ;;
+    esac
+    shift
+  done
+
+  accounts=$(list_accounts)
+  [ -n "$accounts" ] || { info "no accounts to repair"; return 0; }
+
+  problems=0
+  for name in $accounts; do
+    ensure_account_meta "$name"
+    drift=$(identity_drift "$name") || continue
+    problems=$((problems + 1))
+
+    want=$(printf '%s' "$drift" | cut -f1)
+    got=$(printf '%s' "$drift" | cut -f2)
+    auth=$(account_auth "$name")
+
+    info ""
+    info "${C_BOLD}$name${C_RESET} holds the wrong account"
+    info "  expected $want"
+    info "  found    $got"
+
+    if owner=$(account_for_meta_id "$got"); then
+      info "  the credential in it belongs to '${C_BOLD}$owner${C_RESET}'"
+
+      # Re-file it, but only if it is newer than what that account already has.
+      owner_auth=$(account_auth "$owner")
+      here_at=$(auth_last_refresh "$auth")
+      there_at=$(auth_last_refresh "$owner_auth")
+
+      if [ -n "$here_at" ] && [ -n "$there_at" ] && [ "$here_at" \> "$there_at" ]; then
+        if [ "$assume_yes" -eq 0 ]; then
+          printf "  move it to '%s' (it is newer than what '%s' holds)? [y/N] " "$owner" "$owner"
+          read -r reply || reply=""
+          case "$reply" in y|Y|yes|YES) ;; *) info "  skipped"; continue ;; esac
+        fi
+        cp "$auth" "$owner_auth.tmp" || die "cannot write $owner_auth"
+        mv "$owner_auth.tmp" "$owner_auth"
+        harden_file "$owner_auth"
+        info "  ${C_GREEN}moved${C_RESET} the credential into '$owner'"
+      else
+        info "  '$owner' already holds a newer credential - nothing to move"
+      fi
+    else
+      info "  that account is not one of your saved accounts"
+    fi
+
+    # Either way this account no longer has a usable credential of its own.
+    rm -f "$auth"
+    if [ -L "$CODEX_LIVE_AUTH" ] && [ ! -e "$CODEX_LIVE_AUTH" ]; then
+      rm -f "$CODEX_LIVE_AUTH"
+      clear_current
+      warn "removed the dangling $CODEX_LIVE_AUTH"
+    fi
+    info "  ${C_YELLOW}sign in again:${C_RESET} codex-switch relogin $name"
+  done
+
+  info ""
+  if [ "$problems" -eq 0 ]; then
+    info "${C_GREEN}all accounts hold the identity they were saved with${C_RESET}"
+  else
+    info "$problems account(s) needed repair"
+  fi
 }
 
 # --------------------------------------------------------------------------
@@ -391,6 +504,8 @@ main() {
   case "$cmd" in
     save)             cmd_save "$@" ;;
     login)            cmd_login "$@" ;;
+    relogin)          cmd_relogin "$@" ;;
+    repair)           cmd_repair "$@" ;;
     use|switch)       cmd_use "$@" ;;
     list|ls)          cmd_list "$@" ;;
     which|current)    cmd_which "$@" ;;
