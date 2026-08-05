@@ -219,20 +219,44 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: .74rem; color: var(--ink-3); font-variant-numeric: tabular-nums;
   }
-  ol.steps .cmd {
-    margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: .9rem; color: var(--ink); overflow-wrap: break-word;
-  }
-  ol.steps .cmd .arg { color: var(--accent); }
-  ol.steps .note { margin: .3rem 0 0; font-size: .86rem; color: var(--ink-2); max-width: 62ch; }
+  ol.steps .note { margin: .5rem 0 0; font-size: .86rem; color: var(--ink-2); max-width: 62ch; }
 
-  .install { margin: 1rem 0 0; }
-  .install code {
-    display: block; overflow-x: auto; white-space: pre;
-    padding: .8rem 1rem; font-size: .9rem; background: none; border-radius: 0;
-    border: 1px solid var(--rule-strong); color: var(--ink);
+  /* Screen-reader-only, for the copy confirmation. Not `display:none`, which
+     would stop it being announced. */
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; margin: -1px;
+    padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
   }
-  .install .prompt { color: var(--ink-3); }
+
+  /* ---- run: the ONE style for a command you are meant to type ------------
+     Every runnable command on the page uses this, so "boxed with a prompt and
+     a copy button" reliably means "type this". Output and illustrations use
+     .term instead and are never copiable, which keeps the two readable apart. */
+  .run {
+    display: flex; align-items: stretch; gap: 0;
+    border: 1px solid var(--rule-strong); background: var(--panel);
+    margin: 0;
+  }
+  .install .run { margin-top: 1rem; }
+  .run-cmd {
+    flex: 1 1 auto; min-width: 0; overflow-x: auto; white-space: pre;
+    padding: .7rem .85rem; margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .9rem; color: var(--ink); line-height: 1.5;
+  }
+  .run-cmd .prompt { color: var(--ink-3); }
+  .run-cmd .arg { color: var(--accent); }
+  .run-copy {
+    flex: 0 0 auto; align-self: stretch;
+    border: 0; border-left: 1px solid var(--rule); background: var(--panel-2);
+    color: var(--ink-3); cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .7rem; letter-spacing: .06em; text-transform: uppercase;
+    padding: 0 .8rem;
+  }
+  .run-copy:hover { color: var(--ink); background: var(--accent-wash); }
+  .run-copy:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .run-copy[data-copied="true"] { color: var(--accent); }
 
   .modes { display: grid; gap: 1.2rem; grid-template-columns: 1fr; margin-top: 1.4rem; }
   @media (min-width: 52rem) { .modes { grid-template-columns: 1fr 1fr; gap: 1.4rem; } }
@@ -268,7 +292,7 @@
 <header class="masthead">
   <div class="wrap masthead-in">
     <p class="wordmark mono">codex-accounts <span>— multi-account manager for the Codex CLI</span></p>
-    <p class="versions mono">0.1.4 · verified against codex 0.146.0</p>
+    <p class="versions mono">0.1.4</p>
   </div>
 </header>
 
@@ -358,11 +382,11 @@
   <section aria-labelledby="install">
     <p class="eyebrow"><b>02</b> Install</p>
     <h2 id="install">Homebrew</h2>
-    <p class="install"><code class="mono"><span class="prompt">$ </span>brew install omarhoumz/tap/codex-accounts</code></p>
-    <div class="term">
-      <div class="term-head">codex-accounts --version</div>
-      <pre>codex-accounts 0.1.4
-codex 0.146.0</pre>
+    <div class="install">
+      <div class="run">
+        <p class="run-cmd"><span class="prompt" aria-hidden="true">$ </span>brew install omarhoumz/tap/codex-accounts</p>
+        <button class="run-copy" type="button">Copy</button>
+      </div>
     </div>
   </section>
 
@@ -372,17 +396,29 @@ codex 0.146.0</pre>
     <h2 id="quickstart">Four commands, in this order</h2>
     <ol class="steps">
       <li>
-        <p class="cmd">codex-accounts login <span class="arg">personal</span></p>
+        <div class="run">
+          <p class="run-cmd"><span class="prompt" aria-hidden="true">$ </span>codex-accounts login <span class="arg">personal</span></p>
+          <button class="run-copy" type="button">Copy</button>
+        </div>
       </li>
       <li>
-        <p class="cmd">codex-accounts login <span class="arg">work</span></p>
+        <div class="run">
+          <p class="run-cmd"><span class="prompt" aria-hidden="true">$ </span>codex-accounts login <span class="arg">work</span></p>
+          <button class="run-copy" type="button">Copy</button>
+        </div>
         <p class="note">Sign out of ChatGPT in the browser first, or this re-authorises the same account.</p>
       </li>
       <li>
-        <p class="cmd">codex-accounts use <span class="arg">personal</span></p>
+        <div class="run">
+          <p class="run-cmd"><span class="prompt" aria-hidden="true">$ </span>codex-accounts use <span class="arg">personal</span></p>
+          <button class="run-copy" type="button">Copy</button>
+        </div>
       </li>
       <li>
-        <p class="cmd">codex-accounts shell-init</p>
+        <div class="run">
+          <p class="run-cmd"><span class="prompt" aria-hidden="true">$ </span>codex-accounts shell-init</p>
+          <button class="run-copy" type="button">Copy</button>
+        </div>
         <p class="note">Optional, recommended: installs the guard.</p>
       </li>
     </ol>
@@ -582,7 +618,6 @@ codex 0.146.0</pre>
 <footer>
   <div class="wrap">
     <ul class="facts">
-      <li>verified against codex 0.146.0</li>
       <li>159 tests</li>
       <li>bash 3.2</li>
       <li>macOS and Linux</li>
@@ -612,6 +647,73 @@ codex 0.146.0</pre>
 
     Array.prototype.forEach.call(buttons, function (b) {
       b.addEventListener('click', function () { apply(b.getAttribute('data-set')); });
+    });
+  })();
+
+  /* Copy buttons on runnable commands.
+
+     The text copied is read from the command element itself rather than a data
+     attribute, so it cannot drift from what is displayed. The `$` prompt is
+     aria-hidden and excluded, since nobody wants it pasted into their shell. */
+  (function () {
+    var blocks = document.querySelectorAll('.run');
+    if (!blocks.length) return;
+
+    function commandText(block) {
+      var cmd = block.querySelector('.run-cmd').cloneNode(true);
+      var prompt = cmd.querySelector('.prompt');
+      if (prompt) prompt.parentNode.removeChild(prompt);
+      return cmd.textContent.trim();
+    }
+
+    function copy(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text);
+      }
+      // Fallback for a non-secure context, e.g. opening the file directly.
+      return new Promise(function (resolve, reject) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        ok ? resolve() : reject();
+      });
+    }
+
+    Array.prototype.forEach.call(blocks, function (block) {
+      var btn = block.querySelector('.run-copy');
+      if (!btn) return;
+
+      var label = commandText(block);
+      btn.setAttribute('aria-label', 'Copy command: ' + label);
+      // Announce the result without moving focus or shifting layout.
+      var status = document.createElement('span');
+      status.className = 'visually-hidden';
+      status.setAttribute('role', 'status');
+      block.appendChild(status);
+
+      var revert;
+      btn.addEventListener('click', function () {
+        copy(commandText(block)).then(function () {
+          btn.textContent = 'Copied';
+          btn.setAttribute('data-copied', 'true');
+          status.textContent = 'Copied ' + label;
+        }, function () {
+          btn.textContent = 'Press ⌘C';
+          status.textContent = 'Copying failed. Select the command and copy it.';
+        });
+        clearTimeout(revert);
+        revert = setTimeout(function () {
+          btn.textContent = 'Copy';
+          btn.removeAttribute('data-copied');
+          status.textContent = '';
+        }, 1600);
+      });
     });
   })();
 </script>
