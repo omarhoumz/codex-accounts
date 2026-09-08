@@ -1,3 +1,13 @@
+> [!WARNING]
+> **Archived.** Use [`agentic`](https://github.com/omarhoumz/agentic) instead —
+> multi-provider account manager for Codex **and** Cursor Agent CLI.
+>
+> Migrate: `brew install omarhoumz/tap/agentic && agentic migrate`
+>
+> Mapping: `codex-switch use work` → `agentic use codex work`,
+> `codex-run work …` → `agentic run codex work -- …`,
+> `codex-accounts login work` → `agentic login codex work`.
+
 # codex-accounts
 
 Manage multiple OpenAI Codex CLI accounts on one machine.
